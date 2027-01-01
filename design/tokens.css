@@ -1,0 +1,36 @@
+/* Marrvelous design tokens. See README.md for how to use them. */
+:root {
+  /* Color */
+  --navy: #0b1b45; /* page background, text on white */
+  --navy-raised: #162a5e; /* sheets and menus */
+  --navy-control: #24386f; /* secondary buttons, dividers */
+  --navy-selected: #2f4a90; /* selected segment */
+  --white: #ffffff; /* text, primary button */
+  --text-muted: #aebbdd; /* labels, inactive navigation */
+  --text-on-art: #c9d4f0; /* muted text over artwork */
+  --yellow: #ffbb2e; /* logo and focus ring only */
+
+  /* Type */
+  --font: -apple-system, "Inter", system-ui, sans-serif;
+  --title: 700 clamp(44px, 6vw, 80px) / 1 var(--font);
+  --heading: 600 24px / 1.2 var(--font);
+  --lead: 400 19px / 1.4 var(--font);
+  --body: 400 17px / 1.4 var(--font);
+  --caption: 400 15px / 1.4 var(--font);
+  --title-tracking: -0.035em;
+  --heading-tracking: -0.015em;
+
+  /* Layout */
+  --page-margin: clamp(20px, 5vw, 72px);
+  --column: 1040px; /* task screens, such as Import */
+  --sheet: 560px;
+  --header: 76px;
+
+  /* Shape */
+  --radius-poster: 10px;
+  --radius-menu: 22px;
+  --radius-sheet: 28px;
+  --radius-pill: 25px;
+  --target: 44px; /* smallest tap target */
+  --target-primary: 50px;
+}
