@@ -1,2 +1,22 @@
-# marrvelous
-An experimental, vertically integrated alternative to the Arr stack.
+# Marrvelous
+
+Marrvelous is an in-development, opinionated prototype for a vertically integrated alternative to the fragmented Arr stack. The long-term goal is one cohesive application for managing, discovering, acquiring, verifying and playing personal media.
+
+## Initial scope
+
+- Import existing movie and television libraries from mounted folders, with preview and approval before reorganizing files.
+- Match titles against external metadata providers, while supporting custom entries.
+- Normalize library organization and independently inspect media files for codecs, resolution, audio and subtitle languages, and estimated effective quality.
+- Keep copy-specific analysis separate from title metadata and file locations, using content hashes for identity.
+- Provide a modern browsing and direct-play experience. Transcoding is explicitly outside V1.
+- Target a single Docker container, with TypeScript, Next.js, SQLite and native media-analysis tools such as FFmpeg.
+
+## Longer-term research
+
+Explore integrated discovery and acquisition, including early verification of candidate media using selectively retrieved samples rather than relying solely on release names or uploader claims. Investigate community-maintained fingerprints and reference scenes, portable media metadata, and offline library optimization. These are research directions, not implemented features or commitments to a new container format.
+
+Marrvelous is intended for media that users are authorized to access. This repository is an early prototype, not a production-ready replacement for existing tools.
+
+## License
+
+[MIT](LICENSE).
