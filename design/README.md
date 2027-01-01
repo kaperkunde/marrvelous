@@ -9,7 +9,7 @@ The first design round for V1. Minimal and opinionated: closer to Apple than to 
 - **Details on request.** File paths, codecs and sizes sit one tap away.
 - **Artwork brings the color.** The interface stays navy and white.
 - **Be honest about quality.** Say what the file is and what it looks like. Mark estimates as estimates.
-- **Nothing moves without approval.** Delete only when someone picks Delete.
+- **Nothing moves without approval.** Never delete a file.
 
 ## Copy
 
@@ -99,8 +99,10 @@ One mount also keeps Move instant: Linux can't rename a file from one mount to a
 ## Import
 
 1. Show what's ready and ask what's unclear.
-2. Confirm what happens to the files: **Move** (default), **Leave in place** or **Delete**.
-3. Move puts the files in TRaSH-style folders and renames them.
+2. Ask how to bring the files in, before anything starts:
+   - **Move** (default) renames the originals and sorts them into the library. It needs no extra space, so a full disk is fine.
+   - **Copy** puts renamed copies in the library and leaves the originals alone. Show the space it needs, and don't start if it won't fit.
+3. Both use TRaSH-style folders and names. There is no delete step.
 
 Folder, naming and quality rules: [TRaSH Guides rules](../docs/trash-guides/README.md).
 
@@ -109,7 +111,7 @@ Folder, naming and quality rules: [TRaSH Guides rules](../docs/trash-guides/READ
 | Screen | What it does |
 | --- | --- |
 | [Import](screens/import.html) | What's ready, one button, then the questions |
-| [Confirm import](screens/confirm.html) | Move, leave in place or delete |
+| [Confirm import](screens/confirm.html) | Move or copy |
 | [Library](screens/library.html) | One featured title, one row of posters |
 | [Title](screens/title.html) | Play, one sentence, audio, subtitles, quality |
 | [Quality](screens/quality.html) | A plain verdict, then the facts |
@@ -126,7 +128,6 @@ The pages are static: links work, most buttons don't. The films are real. File d
 
 ## Still open
 
-- Exactly what Delete removes, and whether it needs a second confirmation.
 - With several versions of a film, should Marrvelous play the best one the device supports without asking? The screens assume yes.
 - What people see when no version can play directly. V1 has no transcoding.
 - The install script and the folder picker.
