@@ -3,6 +3,10 @@ name: image
 on:
   push:
     branches: [main]
+  # Runs the checks only: a pull request's ref is never main, so the image job is skipped.
+  # Never pull_request_target, whose ref is main and whose token can write.
+  pull_request:
+    branches: [main]
   workflow_dispatch:
 
 permissions:
