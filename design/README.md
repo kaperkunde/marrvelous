@@ -85,6 +85,7 @@ Decided:
 
 - People choose where the sorted library goes.
 - They can add any number of folders to import from.
+- On first run, the wizard looks in the expected data folder. If there's media in it, it starts an import. The usual review and confirmation still apply.
 
 A container sees only the folders it was given when it started. The web page can't open the host's folder picker or add a folder later. **Proposed:**
 
