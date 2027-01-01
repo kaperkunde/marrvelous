@@ -16,7 +16,22 @@ A personal [TMDB key](https://www.themoviedb.org/settings/api) enables matching.
 
 Use **Settings** to add viewers or administrators and set a PIN. Open the profile switcher to lock administrative controls. Connect an OAuth-capable MCP client at `/mcp`. Only authorize trusted clients. Consent grants full administrator access, including independently approving and executing file changes. The first-run owner must exist before OAuth authorization.
 
-Keep `/state` persistent and private. It holds accounts, the SQLite library, credentials, the encryption key and artwork. Back up this volume separately from the media. Set `SITE_URL` to the exact browser origin when hosting behind a trusted HTTPS proxy. Finish setup privately before granting network access.
+Keep `/state` persistent and private. It holds accounts, the SQLite library, credentials, the encryption key and artwork. Back up this volume separately from the media. Finish setup privately before granting wider network access: whoever opens it first creates the administrator.
+
+### Address
+
+Set `SITE_URL` to the exact address people open in the browser, including the port. Other addresses are refused, and the page says which one to set.
+
+- **HTTPS or localhost.** Everything works, including OAuth for MCP clients.
+- **Plain HTTP on a trusted local network**, for example `http://192.168.1.10:3000`. Browsers sign in as usual, but passwords and sessions cross the network unencrypted. OAuth needs HTTPS, so it is off and MCP clients use `MCP_TOKEN`. Public IP addresses are refused over HTTP. Compose listens on loopback unless you also set `BIND_ADDRESS`:
+
+```sh
+MEDIA_DIR=/path/to/test-media BIND_ADDRESS=192.168.1.10 SITE_URL=http://192.168.1.10:3000 docker compose up --build
+```
+
+### MCP token
+
+`MCP_TOKEN` is optional and works at any address, beside OAuth. Set it to a random value of at least 32 characters (`openssl rand -hex 32`) and send it as `Authorization: Bearer …` to `/mcp`. It acts as the first administrator with full access, so treat it like their password. Shorter values are ignored. Change or remove it and restart to revoke it. PCP generates and sends its own.
 
 ## Development
 

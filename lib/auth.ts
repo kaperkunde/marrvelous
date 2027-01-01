@@ -2,21 +2,27 @@ import { betterAuth } from "better-auth";
 import { getMigrations } from "better-auth/db/migration";
 import { mcpUrls } from "@kaperkunde/auth";
 import { mcpAuthPreset } from "@kaperkunde/auth/preset";
-import { db, get, one, run, need, Problem } from "./core/db";
+import { db, get, one, run, need } from "./core/db";
+import { siteProblem, supportsOAuth } from "./core/site";
 export const site = process.env.SITE_URL || "http://localhost:3000";
 export const urls = mcpUrls({ siteUrl: site });
+export const oauth = supportsOAuth(site);
 async function init() {
+  const problem = siteProblem(site);
+  need(!problem, problem!);
   const config = {
     database: db(),
     secret: get("secret"),
     baseURL: site,
     emailAndPassword: { enabled: true },
-    ...mcpAuthPreset({
-      urls,
-      scopes: ["library"],
-      loginPage: "/login",
-      consentPage: "/consent",
-    }),
+    ...(oauth
+      ? mcpAuthPreset({
+          urls,
+          scopes: ["library"],
+          loginPage: "/login",
+          consentPage: "/consent",
+        })
+      : {}),
   };
   const migrations = await getMigrations(config);
   await migrations.runMigrations();

@@ -12,12 +12,19 @@ import {
 } from "@kaperkunde/auth";
 import { createRemoteJWKSet, jwtVerify } from "jose";
 import { action, tools } from "../../lib/actions";
-import { auth, urls } from "../../lib/auth";
+import { auth, oauth, site, urls } from "../../lib/auth";
+import { isMcpToken, siteProblem } from "../../lib/core/site";
 import { one, Problem } from "../../lib/core/db";
 const keys = createRemoteJWKSet(new URL(urls.jwksUrl));
 async function identify(req: Request) {
   const token = bearerTokenFrom(req);
-  if (!token) return;
+  if (!token || siteProblem(site)) return;
+  // Set by whoever runs the server, so it acts as the first administrator.
+  if (isMcpToken(token))
+    return one(
+      "SELECT id FROM profiles WHERE userId IS NOT NULL ORDER BY id LIMIT 1",
+    )?.id;
+  if (!oauth) return;
   await auth();
   let claims;
   if (isOpaqueToken(token)) {
@@ -79,8 +86,9 @@ export async function POST(req: Request) {
     return new Response(null, {
       status: 401,
       headers: {
-        "WWW-Authenticate":
-          'Bearer resource_metadata="' + urls.resourceMetadataUrl + '"',
+        "WWW-Authenticate": oauth
+          ? 'Bearer resource_metadata="' + urls.resourceMetadataUrl + '"'
+          : "Bearer",
       },
     });
   if (req.method !== "POST") return new Response(null, { status: 405 });

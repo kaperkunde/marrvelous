@@ -268,7 +268,19 @@ export default function App() {
     return (
       <main className="center">
         {logo}
-        {toast}
+        {error && (
+          <>
+            <p role="alert">{error}</p>
+            <button
+              onClick={() => {
+                E("");
+                refresh().catch(fail);
+              }}
+            >
+              Try again
+            </button>
+          </>
+        )}
       </main>
     );
   const oauth =

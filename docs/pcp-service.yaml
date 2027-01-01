@@ -1,12 +1,21 @@
 pcp_format: 9
 version: 1
 name: Marrvelous
-description: "Manage and play a personal media library. Connect through OAuth after setup."
+description: "Manage and play a personal media library. Open it in a browser to create the administrator, then connect."
 # Release input only. kk-service-release replaces image with the verified digest.
 image: ghcr.io/kaperkunde/marrvelous:latest
 source: ghcr.io/kaperkunde/marrvelous:latest
 ports:
   - container: 3000
+env:
+  - name: SITE_URL
+    description: "The address you open Marrvelous at in a browser, with its port: http://192.168.1.10:3000 on a trusted local network, or an https:// address."
+    required: true
+    plain: true
+  - name: MCP_TOKEN
+    description: "The token PCP sends to /mcp. It has full administrator access once the administrator exists."
+    required: true
+    generated: true
 volumes:
   - name: state
     path: /state
@@ -20,3 +29,7 @@ registers:
   kind: mcp
   port: 3000
   path: /mcp
+  auth:
+    env: MCP_TOKEN
+    header: Authorization
+    template: "Bearer {{secret}}"
