@@ -1,4 +1,5 @@
 import { context, register, site } from "../../../lib/auth";
+import { originProblem } from "../../../lib/core/site";
 import { one, run, get, set, box, Problem, need } from "../../../lib/core/db";
 import { action, profiles } from "../../../lib/actions";
 import { safe, folders, enqueue, wake } from "../../../lib/core/media";
@@ -6,11 +7,9 @@ import { statSync } from "node:fs";
 import { z } from "zod";
 export async function POST(req: Request) {
   try {
-    need(
-      req.headers.get("origin") === new URL(site).origin &&
-        req.headers.get("content-type") === "application/json",
-      "Check SITE_URL.",
-    );
+    const problem = originProblem(site, req.headers.get("origin"));
+    need(!problem, problem!);
+    need(req.headers.get("content-type") === "application/json", "Send JSON.");
     const { name, ...a } = await req.json();
     const first = !one("SELECT id FROM profiles LIMIT 1");
     if (first && name === "setup") {

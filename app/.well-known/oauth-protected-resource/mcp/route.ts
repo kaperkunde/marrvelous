@@ -1,5 +1,7 @@
-import { urls } from "../../../../lib/auth";
+import { oauth, urls } from "../../../../lib/auth";
+export const dynamic = "force-dynamic";
 export function GET() {
+  if (!oauth) return new Response(null, { status: 404 });
   return Response.json(
     {
       resource: urls.resource,

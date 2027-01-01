@@ -1,9 +1,10 @@
 services:
   marrvelous:
     build: .
-    ports: ["127.0.0.1:3000:3000"]
+    ports: ["${BIND_ADDRESS:-127.0.0.1}:3000:3000"]
     environment:
       SITE_URL: ${SITE_URL:-http://localhost:3000}
+      MCP_TOKEN: ${MCP_TOKEN:-}
     volumes:
       - state:/state
       - type: bind
