@@ -119,7 +119,7 @@ Two points where Marrvelous needs its own rule, both **proposed, not decided**:
 
 ## Moving files
 
-- V1 assumes downloads and library are on one filesystem, mounted as one volume. Moves are then instant.
+- V1 assumes downloads and library are on one filesystem, mounted as one volume. Moves are then instant. Two mounts of the same disk don't count: a move between them is a copy. See [Folders](../../design/README.md#folders).
 - Hardlinks work only within one filesystem. They matter once downloads are added, to keep seeding.
 - Never overwrite an existing file.
 

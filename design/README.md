@@ -79,6 +79,22 @@ Don't go below 16 px high. The letters are outlines based on Outfit Bold, so no 
 
 Every control is at least 44 px and shows a yellow focus ring.
 
+## Folders
+
+Decided:
+
+- People choose where the sorted library goes.
+- They can add any number of folders to import from.
+
+A container sees only the folders it was given when it started. The web page can't open the host's folder picker or add a folder later. **Proposed:**
+
+- Give the container one broad media folder at start, such as the drive that holds everything.
+- Show our own folder picker inside it, for the library and for import folders. Show host paths, not container paths.
+- Ask for that one folder in a small install script on the host. It can use the desktop's folder picker where there is one, and it writes the Compose file for Docker or Podman.
+- A folder outside it needs one more mount and a restart. Show the exact line to add.
+
+One mount also keeps Move instant: Linux can't rename a file from one mount to another, even on the same disk.
+
 ## Import
 
 1. Show what's ready and ask what's unclear.
@@ -112,4 +128,5 @@ The pages are static: links work, most buttons don't. The films are real. File d
 - Exactly what Delete removes, and whether it needs a second confirmation.
 - With several versions of a film, should Marrvelous play the best one the device supports without asking? The screens assume yes.
 - What people see when no version can play directly. V1 has no transcoding.
+- The install script and the folder picker.
 - TV show pages, search, first setup and phone layouts.
