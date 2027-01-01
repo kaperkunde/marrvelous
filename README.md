@@ -6,6 +6,7 @@ Marrvelous is an in-development, opinionated prototype for a vertically integrat
 
 - Import existing movie and television libraries from mounted folders, with preview and approval before reorganizing files.
 - Match titles against external metadata providers, while supporting custom entries.
+- Follow the [TRaSH Guides](docs/trash-guides/README.md) for folders, file names and quality.
 - Normalize library organization and independently inspect media files for codecs, resolution, audio and subtitle languages, and estimated effective quality.
 - Keep copy-specific analysis separate from title metadata and file locations, using content hashes for identity.
 - Provide a modern browsing and direct-play experience. Transcoding is explicitly outside V1.
@@ -16,6 +17,10 @@ Marrvelous is an in-development, opinionated prototype for a vertically integrat
 Explore integrated discovery and acquisition, including early verification of candidate media using selectively retrieved samples rather than relying solely on release names or uploader claims. Investigate community-maintained fingerprints and reference scenes, portable media metadata, and offline library optimization. These are research directions, not implemented features or commitments to a new container format.
 
 Marrvelous is intended for media that users are authorized to access. This repository is an early prototype, not a production-ready replacement for existing tools.
+
+## Design
+
+Look, copy rules, logo and screens are in [design/](design/README.md).
 
 ## License
 

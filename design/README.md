@@ -9,7 +9,7 @@ The first design round for V1. Minimal and opinionated: closer to Apple than to 
 - **Details on request.** File paths, codecs and sizes sit one tap away.
 - **Artwork brings the color.** The interface stays navy and white.
 - **Be honest about quality.** Say what the file is and what it looks like. Mark estimates as estimates.
-- **Nothing moves without approval.** Never delete a file.
+- **Nothing moves without approval.** Delete only when someone picks Delete.
 
 ## Copy
 
@@ -79,11 +79,20 @@ Don't go below 16 px high. The letters are outlines based on Outfit Bold, so no 
 
 Every control is at least 44 px and shows a yellow focus ring.
 
+## Import
+
+1. Show what's ready and ask what's unclear.
+2. Confirm what happens to the files: **Move** (default), **Leave in place** or **Delete**.
+3. Move puts the files in TRaSH-style folders and renames them.
+
+Folder, naming and quality rules: [TRaSH Guides rules](../docs/trash-guides/README.md).
+
 ## Screens
 
 | Screen | What it does |
 | --- | --- |
 | [Import](screens/import.html) | What's ready, one button, then the questions |
+| [Confirm import](screens/confirm.html) | Move, leave in place or delete |
 | [Library](screens/library.html) | One featured title, one row of posters |
 | [Title](screens/title.html) | Play, one sentence, audio, subtitles, quality |
 | [Quality](screens/quality.html) | A plain verdict, then the facts |
@@ -92,6 +101,7 @@ Every control is at least 44 px and shows a yellow focus ring.
 The pages are static: links work, most buttons don't. The films are real. File details and language lists are sample data, and the pictures in `art/` are AI-generated placeholders, not official artwork.
 
 ![Import](screens/preview/import.jpg)
+![Confirm import](screens/preview/confirm.jpg)
 ![Library](screens/preview/library.jpg)
 ![Title](screens/preview/title.jpg)
 ![Quality](screens/preview/quality.jpg)
@@ -99,6 +109,7 @@ The pages are static: links work, most buttons don't. The films are real. File d
 
 ## Still open
 
+- Exactly what Delete removes, and whether it needs a second confirmation.
 - With several versions of a film, should Marrvelous play the best one the device supports without asking? The screens assume yes.
 - What people see when no version can play directly. V1 has no transcoding.
 - TV show pages, search, first setup and phone layouts.
