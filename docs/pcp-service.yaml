@@ -1,0 +1,22 @@
+pcp_format: 9
+version: 1
+name: Marrvelous
+description: "Manage and play a personal media library. Connect through OAuth after setup."
+# Release input only. kk-service-release replaces image with the verified digest.
+image: ghcr.io/kaperkunde/marrvelous:latest
+source: ghcr.io/kaperkunde/marrvelous:latest
+ports:
+  - container: 3000
+volumes:
+  - name: state
+    path: /state
+  - name: media
+    path: /data
+health:
+  kind: http
+  port: 3000
+  path: /api/health
+registers:
+  kind: mcp
+  port: 3000
+  path: /mcp

@@ -115,7 +115,7 @@ V1 imports files people already have. It needs the naming rules, and the quality
 Two points where Marrvelous needs its own rule, both **proposed, not decided**:
 
 - **Unknown source.** Old files often don't say where they came from. Write only the measured resolution, `[480p]`, and never guess a source.
-- **Fake resolution.** The guides trust the label. Marrvelous also estimates what the picture looks like. Keep that estimate in the app, not in the file name.
+- **Fake resolution.** The guides trust the label. V1 reports encoded dimensions from ffprobe. Defer upscale detection.
 
 ## Moving files
 

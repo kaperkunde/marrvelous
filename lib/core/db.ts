@@ -1,0 +1,40 @@
+import {DatabaseSync} from 'node:sqlite'
+import {mkdirSync} from 'node:fs'
+import {resolve} from 'node:path'
+import {randomBytes} from 'node:crypto'
+import {createSecretBox} from '@kaperkunde/security'
+
+export const root=resolve(process.env.MEDIA_DIR||'/data')
+export const state=resolve(process.env.STATE_DIR||'.state')
+let connection:DatabaseSync
+export function db(){
+ if(connection)return connection
+ mkdirSync(state+'/art',{recursive:true,mode:0o700})
+ connection=new DatabaseSync(state+'/library.db')
+ connection.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL;
+ CREATE TABLE IF NOT EXISTS settings(k TEXT PRIMARY KEY,v TEXT);
+ CREATE TABLE IF NOT EXISTS profiles(id INTEGER PRIMARY KEY,name TEXT,userId TEXT UNIQUE,pin TEXT);
+ CREATE TABLE IF NOT EXISTS active(session TEXT PRIMARY KEY,profile INTEGER,unlocked INTEGER);
+ CREATE TABLE IF NOT EXISTS progress(profile INTEGER,title INTEGER,seconds REAL,total REAL,updated INTEGER,PRIMARY KEY(profile,title));
+ CREATE TABLE IF NOT EXISTS assets(hash TEXT PRIMARY KEY,facts TEXT);
+ CREATE TABLE IF NOT EXISTS titles(id INTEGER PRIMARY KEY,identity TEXT UNIQUE,metadata TEXT,edits TEXT);
+ CREATE TABLE IF NOT EXISTS locations(path TEXT PRIMARY KEY,hash TEXT,title INTEGER,source TEXT);
+ CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,folder TEXT,status TEXT,updated INTEGER,errors INTEGER DEFAULT 0);
+ CREATE TABLE IF NOT EXISTS files(id INTEGER PRIMARY KEY,path TEXT UNIQUE,stamp TEXT,hash TEXT,match TEXT,status TEXT);
+ CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY,body TEXT,status TEXT);
+ CREATE TABLE IF NOT EXISTS cache(k TEXT PRIMARY KEY,data TEXT,expires INTEGER);
+ CREATE TABLE IF NOT EXISTS commands(profile INTEGER PRIMARY KEY,body TEXT);
+ `)
+ connection.prepare('INSERT OR IGNORE INTO settings VALUES(?,?)').run('secret',randomBytes(32).toString('base64'))
+ return connection
+}
+type Param=string|number|null
+export type Row=Record<string,any>
+export function all(sql:string,...args:Param[]):Row[]{return db().prepare(sql).all(...args)}
+export function one(sql:string,...args:Param[]):Row|undefined{return all(sql,...args)[0]}
+export function run(sql:string,...args:Param[]){return db().prepare(sql).run(...args)}
+export function get(k:string){return String(one('SELECT v FROM settings WHERE k=?',k)?.v||'')}
+export function set(k:string,v:string){run('INSERT OR REPLACE INTO settings VALUES(?,?)',k,v)}
+export function box(){return createSecretBox({keyVariable:'KEY',label:'marrvelous',env:{KEY:get('secret')}})}
+export class Problem extends Error{}
+export function need(value:unknown,msg:string):asserts value{if(!value)throw new Problem(msg)}
