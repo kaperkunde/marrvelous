@@ -1,0 +1,138 @@
+import { noStore } from "@kaperkunde/mcp/next";
+import {
+  McpServer,
+  WebStandardStreamableHTTPServerTransport,
+} from "@modelcontextprotocol/server";
+import {
+  bearerTokenFrom,
+  effectiveScopes,
+  isOpaqueToken,
+  opaqueTokenClaims,
+  hashOpaqueToken,
+} from "@kaperkunde/auth";
+import { createRemoteJWKSet, jwtVerify } from "jose";
+import { action, tools } from "../../lib/actions";
+import { auth, urls } from "../../lib/auth";
+import { one, Problem } from "../../lib/core/db";
+const keys = createRemoteJWKSet(new URL(urls.jwksUrl));
+async function identify(req: Request) {
+  const token = bearerTokenFrom(req);
+  if (!token) return;
+  await auth();
+  let claims;
+  if (isOpaqueToken(token)) {
+    const r = one(
+      "SELECT * FROM oauthAccessToken WHERE token=?",
+      hashOpaqueToken(token),
+    );
+    if (!r) return;
+    claims = opaqueTokenClaims(
+      { ...r, expiresAt: new Date(r.expiresAt) } as any,
+      urls.resource,
+    );
+  } else
+    claims = (
+      await jwtVerify(token, keys, {
+        issuer: urls.issuer,
+        audience: urls.resource,
+      })
+    ).payload;
+  if (!claims) return;
+  const client = String(claims.azp || claims.client_id || "");
+  const row = one(
+    "SELECT p.id,c.scopes FROM profiles p JOIN oauthConsent c ON c.userId=p.userId JOIN oauthClient a ON a.clientId=c.clientId WHERE p.userId=? AND c.clientId=? AND coalesce(a.disabled,0)=0",
+    String(claims.sub),
+    client,
+  );
+  if (row && effectiveScopes(claims.scope, row.scopes)?.includes("library"))
+    return row.id;
+}
+const descriptions: Record<string, string> = {
+  library: "Search local titles, playback history and versions.",
+  progress: "Save progress in seconds for a title.",
+  list_profiles: "List viewers and administrators.",
+  play: "Send a play or pause request to a signed-in viewer.",
+  list_folders:
+    "List subfolders relative to the mounted data root. Start with an empty string.",
+  scan: "Queue an incremental scan of a relative folder.",
+  imports: "Read scan progress, candidate files, matches and duplicates.",
+  search_tmdb: "Search TMDB by name. Use tv for series.",
+  match:
+    "Match a pending file ID to a TMDB ID and optionally a season and episode.",
+  custom: "Name an unmatched file. Image is optional base64 artwork.",
+  edit: "Edit title metadata and optional base64 artwork.",
+  refresh: "Refresh a TMDB title while preserving edits.",
+  skip: "Leave an unmatched file untouched.",
+  reorganize:
+    "Preview moving and renaming indexed versions under the configured library folder using current metadata. Supply version IDs from library, then approve the plan.",
+  preview:
+    "Plan moves or copies for pending file IDs. Review the returned paths before approval.",
+  approve: "Execute a reviewed import by plan ID, including any renames.",
+  settings: "Set the relative library folder and optional TMDB key.",
+  add_profile:
+    "Add a viewer or supply an email and password for another administrator.",
+  set_pin: "Change your admin PIN. Empty removes it.",
+};
+export async function POST(req: Request) {
+  const owner = await identify(req).catch(() => null);
+  if (!owner)
+    return new Response(null, {
+      status: 401,
+      headers: {
+        "WWW-Authenticate":
+          'Bearer resource_metadata="' + urls.resourceMetadataUrl + '"',
+      },
+    });
+  if (req.method !== "POST") return new Response(null, { status: 405 });
+  const server = new McpServer({ name: "marrvelous", version: "1.0.0" });
+  for (const [name, inputSchema] of Object.entries(tools)) {
+    server.registerTool(
+      name,
+      {
+        description: descriptions[name],
+        inputSchema: inputSchema as any,
+        annotations: {
+          readOnlyHint: [
+            "library",
+            "list_profiles",
+            "imports",
+            "list_folders",
+            "search_tmdb",
+          ].includes(name),
+        },
+      },
+      async (a: any) => {
+        try {
+          const value = await action(
+            { owner, key: "oauth", admin: true, profile: owner, pin: false },
+            name,
+            a,
+          );
+          return {
+            content: [{ type: "text" as const, text: JSON.stringify(value) }],
+          };
+        } catch (e) {
+          return {
+            isError: true,
+            content: [
+              {
+                type: "text" as const,
+                text:
+                  e instanceof Problem
+                    ? e.message
+                    : "Could not complete the request.",
+              },
+            ],
+          };
+        }
+      },
+    );
+  }
+  const transport = new WebStandardStreamableHTTPServerTransport({
+    sessionIdGenerator: undefined,
+    enableJsonResponse: true,
+  });
+  await server.connect(transport);
+  return noStore(await transport.handleRequest(req));
+}
+export const GET = POST;

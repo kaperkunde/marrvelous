@@ -38,7 +38,8 @@ jobs:
           node-version: 24
       - if: steps.app.outputs.ready == 'true'
         run: |
-          corepack enable
+          sudo apt-get update && sudo apt-get install -y ffmpeg
+          npm install -g pnpm@11.25.0
           pnpm install --frozen-lockfile
           pnpm lint
           pnpm typecheck

@@ -2,7 +2,45 @@
 
 Marrvelous is an in-development, opinionated prototype for a vertically integrated alternative to the fragmented Arr stack. The long-term goal is one cohesive application for managing, discovering, acquiring, verifying and playing personal media.
 
-## Initial scope
+## Run the prototype
+
+Use a disposable folder containing copies of authorized media for the first run. The web server binds to loopback in Compose. Replace the sample path with an existing directory accessible to the container user.
+
+```sh
+MEDIA_DIR=/path/to/test-media docker compose up --build
+```
+
+Open [Marrvelous](http://localhost:3000), create the first administrator, and select a profile. Setup scans the mounted folder. Import shows pending files. If present, the Media folder is selected by default as the destination. Check the destination in Settings, then review the paths before confirming Move or Copy. Move removes the old directory entry after linking the new one. Use Copy for files managed by other applications.
+
+A personal [TMDB key](https://www.themoviedb.org/settings/api) enables matching. Matching sends parsed titles to TMDB. Leave the key blank for a local-only test and choose **Name it**. This product uses the TMDB API but is not endorsed or certified by TMDB.
+
+Use **Settings** to add viewers or administrators and set a PIN. Open the profile switcher to lock administrative controls. Connect an OAuth-capable MCP client at `/mcp`. Only authorize trusted clients. Consent grants full administrator access, including independently approving and executing file changes. The first-run owner must exist before OAuth authorization.
+
+Keep `/state` persistent and private. It holds accounts, the SQLite library, credentials, the encryption key and artwork. Back up this volume separately from the media. Set `SITE_URL` to the exact browser origin when hosting behind a trusted HTTPS proxy. Finish setup privately before granting network access.
+
+## Development
+
+Use Node 24, pnpm 11.25.0, FFmpeg and ffprobe. Set `MEDIA_DIR` to an absolute test directory and optionally `STATE_DIR` to a separate private folder (default `.state`).
+
+```sh
+pnpm install --frozen-lockfile
+pnpm test
+pnpm typecheck
+pnpm lint
+pnpm dev
+```
+
+Tests generate disposable video and simulate TMDB. The [deployment notes](docs/deployment.md) describe image publishing, PCP registration and host mount constraints.
+
+## Prototype limits
+
+- Media inspection uses SHA-256 and ffprobe. No conversion, upscaling detection, continuous folder monitoring or acquisition.
+- Browser support determines available codecs and embedded track controls. External WebVTT tracks named like `Film.en.vtt` stay at the original location. Moving a video does not move its sidecars.
+- Naming follows the Movies and TV Shows layout with a subset of the TRaSH file tags. Some releases, specials and multi-episode files need manual review.
+- Scans use SQLite jobs. A failed or interrupted file operation can leave both paths present. Review the filesystem before retrying. Do not run competing organizers on the same files.
+- Each device selects a profile. A remote playback command goes to the first polling browser for that profile. Browser autoplay rules still apply.
+
+## V1 goals
 
 - Import existing movie and television libraries from mounted folders, with preview and approval before reorganizing files.
 - Match titles with TMDB or create custom entries with editable metadata and artwork uploads.
