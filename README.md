@@ -51,6 +51,9 @@ Tests generate disposable video and simulate TMDB. The [deployment notes](docs/d
 
 ## Prototype limits
 
+- Video and sound are never converted. When a device can play the streams of an MKV or MPEG-TS file but can't open the file, they are copied unchanged into HLS segments while it plays. That needs a browser that plays HLS itself, such as Safari or a recent Chrome. Other containers, and MPEG-TS files with AAC sound, only play directly. A device that can't play the video, or any of the sound tracks, is told which.
+- Segments stay in `/state/segments`, up to 512 MB, and go after ten idle minutes. The first play of a file reads its index, and on a `.m2ts` or `.ts` file, which has none, about a twentieth of it. Marrvelous does this ahead when it can.
+- SubRip and ASS subtitles inside an MKV appear as plain text when it is repackaged this way. Image subtitles (PGS) and subtitles in MPEG-TS files are left out. Dolby Vision from discs (profile 7) plays as HDR10.
 - Media inspection uses SHA-256 and ffprobe. No conversion, upscaling detection, continuous folder monitoring or acquisition.
 - Browser support determines available codecs and embedded track controls. External WebVTT tracks named like `Film.en.vtt` stay at the original location. Moving a video does not move its sidecars.
 - Naming follows the Movies and TV Shows layout with a subset of the TRaSH file tags. Some releases, specials and multi-episode files need manual review.
@@ -65,7 +68,7 @@ Tests generate disposable video and simulate TMDB. The [deployment notes](docs/d
 - Follow the [TRaSH Guides](docs/trash-guides/README.md) for folders, file names and quality.
 - Normalize library organization and independently inspect media files for codecs, encoded resolution, audio and subtitle tracks, and declared language tags using ffprobe.
 - Keep copy-specific analysis separate from title metadata and file locations, using content hashes for identity.
-- Provide a modern browsing and direct-play experience. Transcoding is explicitly outside V1.
+- Provide a modern browsing and playback experience: directly where possible, otherwise with the same streams in another container. Transcoding is explicitly outside V1.
 - Target a single Docker container, with TypeScript, Next.js, SQLite and native media-analysis tools such as FFmpeg.
 
 ## Longer-term research

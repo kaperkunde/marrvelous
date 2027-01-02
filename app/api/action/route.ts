@@ -8,6 +8,7 @@ import {
   enqueueMatch,
   wake,
 } from "../../../lib/core/media";
+import { prepareLibrary } from "../../../lib/core/stream";
 import { z } from "zod";
 export async function POST(req: Request) {
   try {
@@ -51,7 +52,10 @@ export async function POST(req: Request) {
       }
     }
     const c = await context(req.headers);
-    if (name === "status" && c) wake();
+    if (name === "status" && c) {
+      wake();
+      prepareLibrary();
+    }
     if (name === "status")
       return Response.json({
         first,

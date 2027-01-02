@@ -56,6 +56,8 @@ async function identify(req: Request) {
 }
 const descriptions: Record<string, string> = {
   library: "Search local titles, playback history and versions.",
+  streams:
+    "Read the video and audio streams of a version as a browser would be asked about them, and whether they can be put in another container for playback. Also tells when its drive is missing.",
   progress: "Save progress in seconds for a title.",
   list_profiles: "List viewers and administrators.",
   play: "Send a play or pause request to a signed-in viewer.",
@@ -115,6 +117,7 @@ export async function POST(req: Request) {
         annotations: {
           readOnlyHint: [
             "library",
+            "streams",
             "list_profiles",
             "imports",
             "list_folders",

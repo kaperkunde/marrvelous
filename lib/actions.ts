@@ -34,6 +34,7 @@ import {
   wake,
 } from "./core/media";
 import { details, upload, search, Missing } from "./core/catalog";
+import { known, streams } from "./core/stream";
 import { parsePath, showKey } from "./core/names";
 import { existsSync, statSync } from "node:fs";
 const id = z.number().int().positive(),
@@ -50,6 +51,7 @@ const metadata = {
 };
 export const tools = {
   library: z.object({ query: z.string().optional(), profile: id.optional() }),
+  streams: z.object({ version: id }),
   progress: z.object({
     title: id,
     seconds: z.number().nonnegative(),
@@ -109,13 +111,14 @@ export function profiles() {
 }
 export function library(profile: number, q = "") {
   const files = all(
-    "SELECT l.rowid AS id,l.path,l.title,a.facts FROM locations l JOIN assets a USING(hash)",
+    "SELECT l.rowid AS id,l.path,l.title,l.hash,a.facts FROM locations l JOIN assets a USING(hash)",
   );
   const groups = new Map<number, Row[]>();
   const captions = Map.groupBy(
     all("SELECT id,location,lang FROM captions"),
     (c) => Number(c.location),
   );
+  const seen = known();
   for (const f of files) {
     const arr = groups.get(f.title) || [];
     arr.push({
@@ -123,6 +126,7 @@ export function library(profile: number, q = "") {
       captions: captions.get(f.id) || [],
       ext: f.path.split(".").pop()?.toLowerCase(),
       ...JSON.parse(f.facts),
+      streams: seen.get(f.hash),
     });
     groups.set(f.title, arr);
   }
@@ -178,6 +182,7 @@ export async function action(c: Context, name: string, raw: Row) {
   if (name === "list_profiles") return profiles();
   need(profile, "Choose a profile.");
   if (name === "library") return library(profile, a.query);
+  if (name === "streams") return streams(a.version);
   if (name === "progress") {
     need(one("SELECT id FROM titles WHERE id=?", a.title), "Unknown title.");
     run(

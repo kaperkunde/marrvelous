@@ -138,11 +138,12 @@ Use SHA-256 to identify byte-identical copies and reuse analysis. Read container
 
 ## Playback
 
-Use responsive layouts for desktop and mobile browsers, following PCP and the shared `@kaperkunde` components. Direct play only. Filter out incompatible versions before presenting choices.
+Use responsive layouts for desktop and mobile browsers, following PCP and the shared `@kaperkunde` components. Play the file directly where the device can open it. Otherwise copy the same streams into HLS as it plays, without asking or saying so. Never transcode. If the usual sound track can't play, use another in the same language. Filter out incompatible versions before presenting choices.
 
 - **One playable version** — Play immediately.
 - **Several** — Show the choices with the highest playable quality selected. Start that version after a couple of seconds unless the viewer interacts. Language preferences do not affect ranking in V1.
-- **None** — “You can’t watch this on this device.”
+- **None** — Name the reason: “This device can't play DTS sound.”
+- **Drive missing** — “Can't find this file. Check that its drive is connected.”
 
 ## Screens
 
