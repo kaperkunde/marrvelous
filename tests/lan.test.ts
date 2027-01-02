@@ -36,6 +36,9 @@ test("plain HTTP on a local network: setup, sign-in and origin checks", async ()
     new Request(site + "/api/auth/get-session", { headers: { cookie } }),
   );
   assert.equal((await session.json()).user.email, owner.email);
+  // Segments need a session and a viewer, like the files themselves.
+  assert.equal((await app.stream("1", "main.m3u8")).status, 401);
+  assert.equal((await app.stream("1", "main.m3u8", cookie)).status, 401);
   const pending = await (await app.action("status", {}, cookie)).json();
   assert.ok(pending.session);
   assert.equal(pending.keyStep, true);

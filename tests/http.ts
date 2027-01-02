@@ -12,6 +12,7 @@ export async function install(site: string) {
   const action = await import("../app/api/action/route");
   const auth = await import("../app/api/auth/[...all]/route");
   const mcp = await import("../app/mcp/route");
+  const stream = await import("../app/api/stream/[id]/[file]/route");
   const resource =
     await import("../app/.well-known/oauth-protected-resource/mcp/route");
   const json = { "Content-Type": "application/json" };
@@ -24,6 +25,13 @@ export async function install(site: string) {
   return {
     resource,
     auth,
+    stream: (id: string, file: string, cookie = "") =>
+      stream.GET(
+        new Request(`${site}/api/stream/${id}/${file}`, {
+          headers: { cookie },
+        }),
+        { params: Promise.resolve({ id, file }) },
+      ),
     action: (name: string, body = {}, cookie = "", origin = site) =>
       action.POST(post("/api/action", { name, ...body }, { origin, cookie })),
     signIn: (email: string, password: string, origin = site) =>

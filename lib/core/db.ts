@@ -18,6 +18,7 @@ export function db() {
  CREATE TABLE IF NOT EXISTS captions(id INTEGER PRIMARY KEY,location INTEGER,path TEXT,lang TEXT);
  CREATE TABLE IF NOT EXISTS progress(profile INTEGER,title INTEGER,seconds REAL,total REAL,updated INTEGER,PRIMARY KEY(profile,title));
  CREATE TABLE IF NOT EXISTS assets(hash TEXT PRIMARY KEY,facts TEXT);
+ CREATE TABLE IF NOT EXISTS streams(hash TEXT PRIMARY KEY,version INTEGER,info TEXT,layout TEXT);
  CREATE TABLE IF NOT EXISTS titles(id INTEGER PRIMARY KEY,identity TEXT UNIQUE,metadata TEXT,edits TEXT);
  CREATE TABLE IF NOT EXISTS locations(path TEXT PRIMARY KEY,hash TEXT,title INTEGER,source TEXT);
  CREATE TABLE IF NOT EXISTS jobs(id INTEGER PRIMARY KEY,folder TEXT,status TEXT,updated INTEGER,errors INTEGER DEFAULT 0);

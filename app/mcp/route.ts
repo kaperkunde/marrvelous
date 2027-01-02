@@ -56,6 +56,8 @@ async function identify(req: Request) {
 }
 const descriptions: Record<string, string> = {
   library: "Search local titles, playback history and versions.",
+  streams:
+    "Read the video and audio streams of a version as a browser would be asked about them, and whether they can be put in another container for playback. Also tells when its drive is missing.",
   home: "Read the library home: the featured title and its rows. Each show appears once per row. play is the title ID to send to play.",
   browse: "List all TV shows or all movies in alphabetical order.",
   show: "List a show's seasons and episodes with progress and watched state, or one season. Use the show value from library, home, browse or search. play is the episode to continue with, next the episode after one.",
@@ -121,6 +123,7 @@ export async function POST(req: Request) {
         annotations: {
           readOnlyHint: [
             "library",
+            "streams",
             "home",
             "browse",
             "show",

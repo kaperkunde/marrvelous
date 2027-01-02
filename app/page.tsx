@@ -7,8 +7,10 @@ import {
   type FormEvent,
   type ReactNode,
 } from "react";
+import { flushSync } from "react-dom";
 import { Button } from "@kaperkunde/ui/button";
 import { oauthRedirectFrom } from "@kaperkunde/auth/forms";
+import { hls, plan as choose, type Plan } from "../lib/core/playable";
 import { nextEpisode } from "../lib/core/shows";
 import {
   Gone,
@@ -77,40 +79,35 @@ function quality(v: Item) {
     v.codec.toUpperCase()
   );
 }
-function playable(v: Item) {
-  const mime: Item = {
-    mp4: "mp4",
-    m4v: "mp4",
-    webm: "webm",
-    mov: "quicktime",
-    mkv: "x-matroska",
-    ogv: "ogg",
-  };
-  const codec: Item = {
-    h264: "avc1.42E01E",
-    hevc: "hvc1.1.6.L93.B0",
-    av1: "av01.0.05M.08",
-    vp9: "vp9",
-    vp8: "vp8",
-  };
-  const audio: Item = {
-    aac: "mp4a.40.2",
-    ac3: "ac-3",
-    eac3: "ec-3",
-    opus: "opus",
-    vorbis: "vorbis",
-    mp3: "mp3",
-  };
-  const a = v.tracks.find((x: Item) => x.type === "audio");
-  const list = [codec[v.codec], a && audio[a.codec]].filter(Boolean).join(", ");
-  return (
-    mime[v.ext] &&
-    document
-      .createElement("video")
-      .canPlayType(
-        "video/" + mime[v.ext] + (list ? '; codecs="' + list + '"' : ""),
-      )
-  );
+/** What this device says about a type. A wrong no is worse than a try. */
+const answers = new Map<string, Promise<boolean>>();
+function ask(type: string) {
+  const known = answers.get(type);
+  if (known) return known;
+  const answer = (async () => {
+    if (document.createElement("video").canPlayType(type)) return true;
+    const kind = type.startsWith("audio/") ? "audio" : "video";
+    if (type === hls || !navigator.mediaCapabilities) return false;
+    const { supported } = await navigator.mediaCapabilities.decodingInfo({
+      type: "file",
+      [kind]:
+        kind === "audio"
+          ? { contentType: type }
+          : {
+              contentType: type,
+              ...{ width: 1920, height: 1080 },
+              ...{ bitrate: 8000000, framerate: 24 },
+            },
+    });
+    return supported;
+  })().catch(() => false);
+  answers.set(type, answer);
+  return answer;
+}
+function source(v: Item) {
+  if (v.plan?.mode === "direct") return "/api/file?id=" + v.id;
+  if (v.plan?.mode === "rewrap")
+    return "/api/stream/" + v.id + "/main.m3u8?audio=" + v.plan.audio.join();
 }
 function Sheet({
   children,
@@ -189,7 +186,9 @@ export default function App() {
     [plan, A] = useState<Item>(),
     [version, V] = useState<Item>(),
     [choices, C] = useState<Item[]>([]),
-    [count, N] = useState(0);
+    [count, N] = useState(0),
+    [plans, W] = useState(new Map<number, Plan>()),
+    [reason, Y] = useState("");
   const title =
     page === "title" ? data.find((x) => x.id === route.title) : undefined;
   const video = useRef<HTMLVideoElement>(null),
@@ -280,7 +279,20 @@ export default function App() {
       5000,
     );
     return () => clearInterval(id);
-  }, [c?.profile, data]);
+  }, [c?.profile, data, plans, page, route.title]);
+  // Worked out ahead, so that Play can act at once.
+  useEffect(() => {
+    let stale = false;
+    const list = data.flatMap((t) => t.versions).filter((v) => v.streams);
+    void Promise.all(
+      list.map(async (v) => [v.id, await choose(v.streams, v.ext, ask)]),
+    ).then((found) => {
+      if (!stale) W(new Map(found as [number, Plan][]));
+    });
+    return () => {
+      stale = true;
+    };
+  }, [data]);
   useEffect(() => {
     if (!count) return;
     const timer = setTimeout(() => {
@@ -295,21 +307,73 @@ export default function App() {
   function openTitle(t: Item) {
     open({ page: "title", title: t.id });
   }
-  function start(t: Item) {
+  const turn = useRef(0);
+  async function start(t: Item, only?: Item) {
+    const mine = ++turn.current;
+    // Another title may still be playing, when started from elsewhere.
+    if (video.current) save(video.current);
     openTitle(t);
     E("");
-    const list = t.versions
-      .filter(playable)
-      .sort((a: Item, b: Item) => b.height - a.height || b.bitrate - a.bitrate);
-    C(list);
     N(0);
     M("");
-    if (!list.length) M("unsupported");
-    else if (list.length === 1) V(list[0]);
+    const found = new Map(plans),
+      versions: Item[] = only ? [only] : t.versions;
+    const unread = versions.filter((v: Item) => !found.has(v.id));
+    if (unread.length) {
+      // Safari only lets a player start that was touched during the tap.
+      flushSync(() => V({ id: 0 }));
+      video.current?.play().catch(() => {});
+      let problem = "";
+      await Promise.all(
+        unread.map(async (v: Item) => {
+          try {
+            const streams = await api("streams", { version: v.id });
+            found.set(v.id, await choose(streams, v.ext, ask));
+          } catch (e) {
+            problem = (e as Error).message;
+          }
+        }),
+      );
+      if (mine !== turn.current) return;
+      W((old) => new Map([...old, ...found]));
+      if (problem && !versions.some((v: Item) => found.has(v.id)))
+        return stuck(problem);
+    }
+    const list = versions
+      .map((v: Item) => ({ ...v, plan: found.get(v.id) }))
+      .filter((v: Item) => v.plan && v.plan.mode !== "none")
+      .sort((a: Item, b: Item) => b.height - a.height || b.bitrate - a.bitrate);
+    C(list);
+    if (!list.length) {
+      const no = versions.map((v: Item) => found.get(v.id)).find(Boolean);
+      stuck(no?.mode === "none" ? no.reason : undefined);
+    } else if (list.length === 1) V(list[0]);
     else {
       V(list[0]);
       M("choose");
       N(3);
+    }
+  }
+  function stuck(why = "You can’t watch this on this device.") {
+    V(undefined);
+    Y(why);
+    M("unsupported");
+  }
+  /** The device said yes, but it did not work. */
+  async function broke(v: Item) {
+    const mine = turn.current;
+    try {
+      // Fails with the reason if the file is out of reach.
+      const streams = await api("streams", { version: v.id });
+      if (mine !== turn.current) return;
+      if (v.plan?.mode === "direct") {
+        const plan = await choose(streams, v.ext, ask, false);
+        if (plan.mode === "rewrap") return V({ ...v, plan });
+        if (plan.mode === "none") return stuck(plan.reason);
+      }
+      stuck();
+    } catch (e) {
+      if (mine === turn.current) stuck((e as Error).message);
     }
   }
   function save(v: HTMLVideoElement) {
@@ -321,6 +385,7 @@ export default function App() {
       }).catch(fail);
   }
   function close() {
+    turn.current++;
     M("");
     N(0);
     V(undefined);
@@ -510,9 +575,9 @@ export default function App() {
           controls
           autoPlay
           playsInline
-          key={version.id}
+          key={title.id}
           ref={video}
-          src={"/api/file?id=" + version.id}
+          src={source(version)}
           onLoadedMetadata={(e) => {
             if (title.seconds) e.currentTarget.currentTime = title.seconds;
           }}
@@ -524,10 +589,7 @@ export default function App() {
           }}
           onPause={(e) => save(e.currentTarget)}
           onEnded={(e) => save(e.currentTarget)}
-          onError={() => {
-            V(undefined);
-            M("unsupported");
-          }}
+          onError={() => void broke(version)}
         >
           {version.captions?.map((t: Item) => (
             <track
@@ -629,6 +691,7 @@ export default function App() {
     K(t.kind || "movie");
     M("match");
   }
+  const canPlay = (v: Item) => plans.get(v.id)?.mode !== "none";
   const target = panel === "edit" ? title : file.match;
   return (
     <>
@@ -1441,9 +1504,7 @@ export default function App() {
               </div>
             </>
           )}
-          {panel === "unsupported" && (
-            <h2>You can’t watch this on this device.</h2>
-          )}
+          {panel === "unsupported" && <h2>{reason}</h2>}
           {["quality", "choose"].includes(panel) && (
             <div onPointerDown={() => N(0)} onKeyDown={() => N(0)}>
               <h2>
@@ -1470,14 +1531,10 @@ export default function App() {
                   ))}
                   <button
                     className={!i ? "primary" : ""}
-                    disabled={!playable(v)}
-                    onClick={() => {
-                      N(0);
-                      M("");
-                      V(v);
-                    }}
+                    disabled={!canPlay(v)}
+                    onClick={() => title && start(title, v)}
                   >
-                    {playable(v) ? "Play this version" : "Unavailable"}
+                    {canPlay(v) ? "Play this version" : "Unavailable"}
                   </button>
                 </div>
               ))}
