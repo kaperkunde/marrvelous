@@ -39,6 +39,7 @@ export function db() {
     ["files", "problem", "TEXT"],
     ["files", "claimed", "INTEGER DEFAULT 0"],
     ["files", "keep_both", "INTEGER DEFAULT 0"],
+    ["files", "auto", "INTEGER DEFAULT 0"],
     // Everything indexed before files could stay in place was put there here.
     ["locations", "placed", "INTEGER DEFAULT 1"],
   ])

@@ -10,6 +10,7 @@ process.env.STATE_DIR = base + "/state";
 process.env.MEDIA_DIR = base + "/data";
 const { root, all, one, set } = await import("../lib/core/db");
 const { scan, pending } = await import("../lib/core/media");
+(await import("../lib/core/media")).quiet.ms = 0;
 const { action, library } = await import("../lib/actions");
 const admin = { owner: 1, profile: 1, key: "fixture", admin: true, pin: false };
 
@@ -23,7 +24,7 @@ test("a later key matches waiting files once, into a new Media folder", async ()
   for (const [i, name] of ["Alpha", "Beta", "Home"].entries())
     execFileSync("ffmpeg", [
       ...["-v", "error", "-f", "lavfi", "-i"],
-      `color=c=navy:s=320x180:d=${i + 1}`,
+      `color=c=navy:s=64x36:r=1:d=${600 + i}`,
       ...["-c:v", "libx264", `${root}/Inbox/${name}.2020.mp4`],
     ]);
   set("library", "Media");
@@ -50,6 +51,7 @@ test("a later key matches waiting files once, into a new Media folder", async ()
             id: Number(url.pathname.split("/").pop()),
             title: url.pathname.endsWith("/1") ? "Alpha" : "Beta",
             release_date: "2020-01-01",
+            runtime: 10,
           },
     );
   };

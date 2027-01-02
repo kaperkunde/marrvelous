@@ -10,6 +10,7 @@ process.env.STATE_DIR = base + "/state";
 process.env.MEDIA_DIR = base + "/data";
 const { root, one, set, box } = await import("../lib/core/db");
 const { enqueue, pending, ignore } = await import("../lib/core/media");
+(await import("../lib/core/media")).quiet.ms = 0;
 const { action, library } = await import("../lib/actions");
 const admin = { owner: 1, profile: 1, key: "fixture", admin: true, pin: false };
 
@@ -76,7 +77,10 @@ test("certain, unsure, unknown and failed lookups", async () => {
       });
     if (url.pathname.includes("/season/"))
       return Response.json({
-        episodes: [{ episode_number: 2 }, { episode_number: 3 }],
+        episodes: [
+          { episode_number: 2, runtime: 10 },
+          { episode_number: 3, runtime: 10 },
+        ],
       });
     const id = Number(url.pathname.split("/")[3]);
     const show = url.pathname.startsWith("/3/tv/");

@@ -10,6 +10,7 @@ process.env.STATE_DIR = base + "/state";
 process.env.MEDIA_DIR = base + "/data";
 const { root, all, run, set } = await import("../lib/core/db");
 const { mediaFolders, wake, scan, pending } = await import("../lib/core/media");
+(await import("../lib/core/media")).quiet.ms = 0;
 const { action } = await import("../lib/actions");
 
 test("the first scan never takes a mount that holds other things", () => {

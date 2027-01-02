@@ -221,6 +221,9 @@ export async function action(c: Context, name: string, raw: Row) {
           )
           .map((f) => ({ ...f, guess: parsePath(f.path) })),
         ignored: ignoredFolders(),
+        waiting: all(
+          "SELECT id,path,problem FROM files WHERE status='arriving' ORDER BY path",
+        ),
         job,
         library: get("library"),
         mode: get("mode") || "move",
@@ -231,7 +234,7 @@ export async function action(c: Context, name: string, raw: Row) {
       return search(a.query, a.tv);
     case "skip":
       run(
-        "UPDATE files SET status='skipped' WHERE id=? AND status IN ('pending','queued')",
+        "UPDATE files SET status='skipped' WHERE id=? AND status IN ('pending','queued','arriving')",
         a.id,
       );
       return true;

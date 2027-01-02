@@ -76,7 +76,12 @@ test("names and folders give the whole title", () => {
       path,
     );
   }
-  assert.ok(parsePath("Show.S01E01E02.mkv").several);
+  for (const name of [
+    "Show.S01E01E02.mkv",
+    "Show.S01E01-S01E02.mkv",
+    "Show 1x02-03.mkv",
+  ])
+    assert.ok(parsePath(name).several, name);
   assert.ok(!parsePath("Show.S01E01-1080p.mkv").several);
   for (const [tag, source, value] of [
     ["{tmdb-123}", "tmdb", "123"],

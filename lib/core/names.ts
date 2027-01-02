@@ -8,6 +8,8 @@ export type Name = {
   episode: number | null;
   /** One file holding several episodes. */
   several: boolean;
+  /** A trailer, sample or other extra: never matched without a person. */
+  extra: boolean;
   /** In a TRaSH-style library folder, so it can stay where it is. */
   structured: boolean;
   id?: { source: "tmdb" | "tvdb" | "imdb"; value: string };
@@ -18,8 +20,8 @@ export const folderTypes = {
 };
 /** The number of a "Season 01" or "Specials" folder. */
 export function seasonFolder(name: string) {
-  const m = /^(?:season[ ._-]?(\d{1,3})|specials)$/i.exec(name);
-  return m ? Number(m[1] || 0) : null;
+  const m = /^(?:season[ ._-]?(\d{1,3})|s(\d{1,2})|specials)$/i.exec(name);
+  return m ? Number(m[1] || m[2] || 0) : null;
 }
 /** Titles that only differ in case, accents, punctuation or "&" are equal. */
 export function normalize(title: string) {
@@ -35,7 +37,13 @@ const ids = /[[{](tmdb|tvdb|imdb)(?:id)?[-= ](tt\d+|\d+)[\]}]/gi;
 const generic = /^(movie|video|film|main|feature|title|disc ?\d*|vts.*|\d)$/i;
 const marker =
   /(?<![a-z0-9])(?:s(\d{1,2})[ ._-]?e(\d{1,3})|(\d{1,2})x(\d{2,3})(?!\d))/i;
-const several = /s\d+[ ._-]?e\d+(?:[ ._-]?e\d+|-\d+(?![\dp]))/i;
+const several =
+  /s\d+[ ._-]?e\d+(?:[ ._+&-]{0,3}(?:s\d+[ ._-]?)?e\d+|-\d+(?![\dp]))|(?<![a-z0-9])\d{1,2}x\d{2,3}(?:[ ._+&-]{0,3}(?:\d{1,2}x\d{2,3}|e\d+)|-\d{2,3}(?![\dp]))/i;
+// The suffixes and folder names that Plex and TRaSH libraries use for extras.
+const extraFile =
+  /(?:-(?:trailer|sample|scene|clip|interview|behindthescenes|deleted|deletedscene|featurette|short|other)|(?:^|[ ._])(?:trailer|sample))$|^sample[-._ ]/i;
+const extraFolder =
+  /^(?:behind the scenes|deleted scenes|featurettes|interviews|scenes|shorts|trailers|other|extras|samples?)$/i;
 /** The title and year of one name, without ids and release tags. */
 function titled(name: string) {
   const text = name.replace(ids, " ").trim();
@@ -68,7 +76,15 @@ export function parsePath(path: string): Name {
         };
     }
   };
-  const base = { season, episode, several: several.test(stem) };
+  // The folder right after "TV" or "Movies" is a title, whatever it is called.
+  const extra =
+    extraFile.test(stem) ||
+    folders.some(
+      (f, i) => (type < 0 || i !== type + 1) && extraFolder.test(f),
+    ) ||
+    // A TV folder holds episodes. Anything else in it is an extra.
+    (tv && !found);
+  const base = { season, episode, several: several.test(stem), extra };
 
   if (found) {
     const own = titled(stem.slice(0, found.index));
@@ -76,8 +92,7 @@ export function parsePath(path: string): Name {
     if (tv && inside.length === 2 && seasonFolder(inside[1]) === season) {
       const show = titled(inside[0]),
         known = id(inside[0], stem);
-      if (show.title && (show.year || known))
-        return { ...base, ...show, id: known, structured: true };
+      if (show.title) return { ...base, ...show, id: known, structured: true };
     }
     const above = folders.findLast(
       (f) => seasonFolder(f) === null && !folderTypes.tv.test(f),
@@ -108,7 +123,11 @@ export function parsePath(path: string): Name {
     (generic.test(stem) || (folder.year && !own.year && related))
       ? folder
       : own;
-  const known = id(stem, parent);
+  // A folder's id is for the film in it, not for whatever else lies there.
+  const main =
+    generic.test(stem) ||
+    normalize(own.title) === normalize(folder?.title || "");
+  const known = extra ? undefined : id(stem, main ? parent : undefined);
   // Movies/Title (Year)/file, leaving out samples, trailers and other extras.
   const structured =
     type >= 0 &&
@@ -116,8 +135,8 @@ export function parsePath(path: string): Name {
     inside.length === 1 &&
     !!folder?.title &&
     !!(folder.year || known) &&
-    !/(sample|trailer)$/i.test(stem) &&
-    (generic.test(stem) || normalize(own.title) === normalize(folder.title));
+    !extra &&
+    main;
   return {
     ...base,
     ...(structured ? folder! : named),

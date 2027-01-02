@@ -105,9 +105,9 @@ One mount also keeps Move instant: Linux can't rename a file from one mount to a
 
 After setup, administrators start imports manually. Choose a folder under the mounted data directory or rescan the whole directory. Show only unindexed files, including files added by other applications. V1 does not watch folders. **Ignore folder** drops a folder and its subfolders from this and later scans without touching files. Settings lists ignored folders.
 
-1. A certain match is imported as soon as it is known. There is no batch, Import button or confirm screen.
+1. A certain match is imported as soon as it is known and the file is whole and quiet for five minutes; until then it waits and is checked again. There is no batch, Import button or confirm screen.
 2. The import screen lists only open questions, plus what is importing or failed, with the reason and a retry. One answer imports, and settles all unsure episodes of a show.
-3. **Move** (default) renames the originals and sorts them into the library. **Copy** leaves the originals alone. It is one setting.
+3. A skipped file stays skipped. **Move** (default) renames the originals and sorts them into the library. **Copy** leaves the originals alone. It is one setting.
 4. Files already in a TRaSH-style structure join the library where they are. Existing show and type folders are reused.
 5. A different file with the same name, or an exact duplicate, stays put and becomes a question. Every move is recorded.
 6. **Fix match** on a title corrects it later, and renames only files Marrvelous placed.
@@ -116,7 +116,7 @@ Folder, naming and quality rules: [TRaSH Guides rules](../docs/trash-guides/READ
 
 ## Matching and custom entries
 
-After a scan, look up each new title once. A match is certain with an id in the name, or the same title and year, or without a year the only title of that name. A film outside a library structure also needs a fitting length. Otherwise ask about the most likely one, with one tap to accept. For an uncertain match, show likely TMDB titles with years. Let the administrator search again, choose **Name it** or skip the file. Skipping leaves it untouched.
+After a scan, look up each new title once. A match is certain with an id in the name, or the same title and year, or without a year the only title of that name. Outside a library structure the length must also be known and fit. Extras and files holding several episodes are never automatic, and the latter keep their names. Otherwise ask about the most likely one, with one tap to accept. For an uncertain match, show likely TMDB titles with years. Let the administrator search again, choose **Name it** or skip the file. Skipping leaves it untouched.
 
 **Name it** opens a form with a title, optional description, other editable metadata and an optional artwork upload. Show a placeholder until artwork is available. Custom entries need no TMDB record. Allow edits later from the title page. Keep user edits through rescans. Preview any resulting file changes separately before applying them.
 

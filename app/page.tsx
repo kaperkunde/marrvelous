@@ -218,7 +218,8 @@ export default function App() {
   }, []);
   const working =
     ["queued", "running"].includes(imp.job?.status) ||
-    imp.files.some((f: Item) => f.status !== "pending");
+    imp.files.some((f: Item) => f.status !== "pending") ||
+    !!imp.waiting?.length;
   useEffect(() => {
     if (page !== "import" || !working) return;
     const id = setInterval(() => imports().catch(fail), 1500);
@@ -531,7 +532,11 @@ export default function App() {
     imp.files.filter((f: Item) => f.status === "pending"),
   );
   const busy = imp.files.filter((f: Item) => f.status !== "pending");
-  const unscanned = imp.library != null && !imp.job && !imp.files.length;
+  const unscanned =
+    imp.library != null &&
+    !imp.job &&
+    !imp.files.length &&
+    !imp.waiting?.length;
   function openTitle(t: Item) {
     P("title");
     T(t);
@@ -790,9 +795,11 @@ export default function App() {
               : questions.length
                 ? questions.length +
                   (questions.length > 1 ? " questions" : " question")
-                : working
+                : busy.length
                   ? "Importing…"
-                  : "All done"}
+                  : imp.waiting?.length
+                    ? "Waiting"
+                    : "All done"}
           </h1>
           {unscanned && (
             <button className="primary" onClick={() => pick("").catch(fail)}>
@@ -818,6 +825,31 @@ export default function App() {
           {!imp.hasKey && !unscanned && (
             <button onClick={() => go("settings")}>Add TMDB key</button>
           )}
+          {imp.waiting?.map((f: Item) => (
+            <div className="line" key={f.id}>
+              <div className="what">
+                <strong>{f.path.split("/").pop()}</strong>
+                <small>{f.problem}</small>
+              </div>
+              <div className="row">
+                <button
+                  onClick={() =>
+                    api("skip", { id: f.id }).then(imports).catch(fail)
+                  }
+                >
+                  Skip
+                </button>
+                <button
+                  onClick={() => {
+                    F(f);
+                    M("ignore");
+                  }}
+                >
+                  Ignore folder
+                </button>
+              </div>
+            </div>
+          ))}
           {busy.map((f: Item) => (
             <div className="line" key={f.id}>
               <div className="what">
@@ -850,6 +882,7 @@ export default function App() {
                     {many
                       ? group.length + " episodes · " + common(group)
                       : f.path + " · " + quality(f.facts)}
+                    {f.guess.several ? " · Several episodes" : ""}
                   </small>
                 </div>
                 <div className="row">

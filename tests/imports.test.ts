@@ -20,6 +20,7 @@ process.env.STATE_DIR = base + "/state";
 process.env.MEDIA_DIR = base + "/data";
 const { root, all, one, run } = await import("../lib/core/db");
 const { scan, pending, wake, ignore } = await import("../lib/core/media");
+(await import("../lib/core/media")).quiet.ms = 0;
 const { action } = await import("../lib/actions");
 const admin = { owner: 1, profile: 1, key: "fixture", admin: true, pin: false };
 

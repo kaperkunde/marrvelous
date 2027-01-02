@@ -63,7 +63,7 @@ const descriptions: Record<string, string> = {
     "List subfolders relative to the mounted data root. Start with an empty string.",
   scan: "Queue an incremental scan of a relative folder.",
   imports:
-    "Read scan progress, files that need a decision or are importing, their problems, and ignored folders.",
+    "Read scan progress, files that need a decision or are importing, files waiting to finish, their problems, and ignored folders.",
   search_tmdb: "Search TMDB by name. Use tv for series.",
   match:
     "Match a pending file ID, or several episode IDs of one show, to a TMDB ID. This imports at once: files outside a library structure are moved or copied, per settings, with no plan or approval.",

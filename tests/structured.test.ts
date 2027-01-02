@@ -11,6 +11,7 @@ process.env.STATE_DIR = base + "/state";
 process.env.MEDIA_DIR = base + "/data";
 const { root, all, one, set, box } = await import("../lib/core/db");
 const { enqueue, pending } = await import("../lib/core/media");
+(await import("../lib/core/media")).quiet.ms = 0;
 const { action, library } = await import("../lib/actions");
 const admin = { owner: 1, profile: 1, key: "fixture", admin: true, pin: false };
 
@@ -19,11 +20,11 @@ async function scanned() {
   await settled(one);
 }
 let made = 0;
-function video(path: string) {
+function video(path: string, seconds?: number) {
   mkdirSync(dirname(root + "/" + path), { recursive: true });
   execFileSync("ffmpeg", [
     ...["-v", "error", "-f", "lavfi", "-i"],
-    `color=c=navy:s=160x90:d=${(++made / 10).toFixed(1)}`,
+    `color=c=navy:s=160x90:r=10:d=${seconds ?? (++made / 10).toFixed(1)}`,
     ...["-c:v", "libx264", `${root}/${path}`],
   ]);
 }
@@ -77,7 +78,11 @@ test("a sorted library is read in place, once per show and season", async () => 
     if (query) return Response.json({ results: titles[query] || [] });
     if (path.includes("/season/"))
       return Response.json({
-        episodes: [1, 2, 3].map((n) => ({ episode_number: n, name: "E" + n })),
+        episodes: [1, 2, 3].map((n) => ({
+          episode_number: n,
+          name: "E" + n,
+          runtime: 10,
+        })),
       });
     const id = Number(path.split("/")[2]);
     const [name, year] = [
@@ -164,7 +169,7 @@ test("a sorted library is read in place, once per show and season", async () => 
     );
 
     // A later episode goes into the show's own folder.
-    video("New/Supernatural.S02E03.mp4");
+    video("New/Supernatural.S02E03.mp4", 600);
     await scanned();
     assert.ok(
       files().some((p) =>

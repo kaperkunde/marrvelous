@@ -17,6 +17,7 @@ process.env.MEDIA_DIR = base + "/media";
 const { root, all, one, run, set, box } = await import("../lib/core/db");
 const { safe, scan, pending, preview, apply } =
   await import("../lib/core/media");
+(await import("../lib/core/media")).quiet.ms = 0;
 const { action, library } = await import("../lib/actions");
 const { settled } = await import("./wait");
 const { lookup } = await import("../lib/core/catalog");

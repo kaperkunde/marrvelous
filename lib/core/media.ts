@@ -127,7 +127,7 @@ export function ignore(folder: string) {
   const name = named(folder);
   run("INSERT OR IGNORE INTO ignored VALUES(?)", name);
   for (const f of all(
-    "SELECT id,path FROM files WHERE status IN ('pending','queued')",
+    "SELECT id,path FROM files WHERE status IN ('pending','queued','arriving')",
   ))
     if (within(f.path, name)) run("DELETE FROM files WHERE id=?", f.id);
 }
@@ -214,10 +214,126 @@ async function read(path: string) {
   need(before === stamp(abs), "Changed while scanning.");
   return { stamp: before, hash: digest };
 }
+/** How long a file must be left alone before it may be imported by itself. */
+export const quiet = { ms: 5 * 60000 };
+const calm = (abs: string) => {
+  const s = lstatSync(abs);
+  return Date.now() - Math.max(s.mtimeMs, s.ctimeMs) >= quiet.ms;
+};
+/** A downloader's own marker beside a file that it is still writing. */
+const unfinished = (abs: string) =>
+  [".part", ".partial", ".!qB", ".!ut", ".crdownload", ".aria2", ".tmp"].some(
+    (end) => existsSync(abs + end),
+  );
+/** Whether the video really reaches as far as its header says. */
+async function complete(abs: string, digest: string) {
+  const facts = one("SELECT facts FROM assets WHERE hash=?", digest)!.facts;
+  const { duration } = JSON.parse(facts);
+  if (!duration) return true;
+  try {
+    const { stdout } = await promisify(execFile)(
+      "ffprobe",
+      [
+        ...["-v", "error", "-protocol_whitelist", "file"],
+        ...["-read_intervals", Math.max(0, duration - 20) + "%"],
+        ...["-show_entries", "packet=pts_time:format=start_time"],
+        ...["-of", "json", abs],
+      ],
+      { timeout: 60000, maxBuffer: 64000000 },
+    );
+    const { packets = [], format } = JSON.parse(stdout);
+    let last = 0;
+    for (const p of packets) last = Math.max(last, Number(p.pts_time) || 0);
+    const start = Number(format?.start_time) || 0;
+    return last - start >= duration - Math.max(5, duration * 0.02);
+  } catch {
+    return false;
+  }
+}
+const skipped = (path: string) =>
+  one("SELECT id FROM files WHERE path=? AND status='skipped'", path);
+const pause = () => Math.max(quiet.ms, 1000);
+/**
+ * Lists one file. A file that is still changing or not whole waits, and is
+ * looked at again later.
+ */
+async function admit(file: string) {
+  const abs = safe(file);
+  let now: { stamp: string; hash: string } | undefined,
+    reason = "",
+    failure: unknown;
+  if (!calm(abs) || unfinished(abs)) reason = "Waiting for it to finish.";
+  else
+    try {
+      now = await read(file);
+      if (!(await complete(abs, now.hash))) reason = "Looks incomplete.";
+    } catch (e) {
+      reason = "Can't be read yet.";
+      failure = e;
+    }
+  // Ignored, skipped or imported while it was being read.
+  if (ignored(file) || known(file) || skipped(file)) return;
+  if (reason) {
+    run(
+      "INSERT OR REPLACE INTO files(path,stamp,hash,match,status,problem,claimed) VALUES(?,'','','null','arriving',?,?)",
+      file,
+      reason,
+      Date.now() + pause(),
+    );
+    later();
+    if (failure) throw failure;
+    return;
+  }
+  // A file that changed keeps the match or name chosen for it.
+  const old = one("SELECT match,candidates FROM files WHERE path=?", file);
+  run(
+    "INSERT OR REPLACE INTO files(path,stamp,hash,match,status,candidates) VALUES(?,?,?,?,'pending',?)",
+    file,
+    now!.stamp,
+    now!.hash,
+    old?.match || "null",
+    old?.candidates || "[]",
+  );
+}
+let timer: NodeJS.Timeout | undefined;
+function later() {
+  timer ??= setTimeout(() => {
+    timer = undefined;
+    wake();
+  }, pause()).unref();
+}
+let admitting = false;
+/** Looks again at the files that were not ready. */
+function admitWaiting() {
+  if (admitting) return;
+  if (!one("SELECT id FROM files WHERE status='arriving'")) return;
+  later();
+  const due = all(
+    "SELECT path FROM files WHERE status='arriving' AND claimed<?",
+    Date.now(),
+  );
+  if (!due.length) return;
+  admitting = true;
+  void (async () => {
+    try {
+      for (const { path } of due)
+        try {
+          if (ignored(path) || !existsSync(safe(path)))
+            run("DELETE FROM files WHERE path=? AND status='arriving'", path);
+          else await admit(path);
+        } catch {
+          /* it stays listed as waiting */
+        }
+      enqueueMatch();
+    } finally {
+      admitting = false;
+    }
+  })();
+}
 export async function scan(folder: string, id: number) {
   for await (const file of walk(folder)) {
     try {
-      if (ignored(file) || known(file)) continue;
+      if (ignored(file) || known(file) || skipped(file)) continue;
       if (
         one(
           "SELECT id FROM files WHERE path=? AND stamp=?",
@@ -226,19 +342,7 @@ export async function scan(folder: string, id: number) {
         )
       )
         continue;
-      const now = await read(file);
-      // Ignored or imported while it was being read.
-      if (ignored(file) || known(file)) continue;
-      // A file that changed keeps the match or name chosen for it.
-      const old = one("SELECT match,candidates FROM files WHERE path=?", file);
-      run(
-        "INSERT OR REPLACE INTO files(path,stamp,hash,match,status,candidates) VALUES(?,?,?,?,'pending',?)",
-        file,
-        now.stamp,
-        now.hash,
-        old?.match || "null",
-        old?.candidates || "[]",
-      );
+      await admit(file);
     } catch {
       // A file that an import has just moved away is not unreadable.
       if (existsSync(root + "/" + file))
@@ -249,10 +353,11 @@ export async function scan(folder: string, id: number) {
 const unlooked =
   "SELECT id,path FROM files WHERE status='pending' AND match='null' AND looked=0";
 /** Takes a decision on a waiting file. Its import starts at once, and once. */
-export function decide(id: number, match: Row) {
+export function decide(id: number, match: Row, auto = false) {
   run(
-    "UPDATE files SET match=?,status='queued',problem=NULL WHERE id=? AND status='pending'",
+    "UPDATE files SET match=?,status='queued',problem=NULL,auto=? WHERE id=? AND status='pending'",
     JSON.stringify(match),
+    auto ? 1 : 0,
     id,
   );
   runImports();
@@ -261,7 +366,8 @@ export function decide(id: number, match: Row) {
 function queueStructured() {
   for (const f of pending())
     if (f.status === "pending" && !f.problem && f.match?.remote)
-      if (parsePath(f.path).structured) decide(f.id, f.match);
+      if (parsePath(f.path).structured && !parsePath(f.path).several)
+        decide(f.id, f.match, true);
 }
 /** A title chosen by a person, or taken with one tap. */
 export async function choose(id: number, choice: Row) {
@@ -349,6 +455,8 @@ const record = (file: number, from: string, to: string, mode: string) =>
   );
 const finished = (move: number) =>
   run("UPDATE moves SET done=? WHERE id=?", Date.now(), move);
+/** An automatic import found the file changing after all. It waits again. */
+class Unready extends Problem {}
 /**
  * Imports one decided file. Every step can be repeated, so a crash anywhere
  * is picked up by running it again.
@@ -362,6 +470,9 @@ async function importFile(f: Row) {
     existsSync(safe(move.dest)) &&
     (await hash(safe(move.dest))) === f.hash;
   if (!arrived) {
+    const abs = safe(f.path);
+    if (f.auto && (stamp(abs) !== f.stamp || !calm(abs) || unfinished(abs)))
+      throw new Unready("Waiting for it to finish.");
     need(stamp(safe(f.path)) === f.stamp, "The file changed.");
     need((await hash(safe(f.path))) === f.hash, "The file changed.");
     if (move) run("DELETE FROM moves WHERE id=?", move.id);
@@ -428,13 +539,22 @@ export function runImports() {
         try {
           await importFile(f);
         } catch (e) {
-          run(
-            "UPDATE files SET status='pending',problem=? WHERE id=?",
-            e instanceof Problem
-              ? e.message
-              : "Check file permissions and paths.",
-            f.id,
-          );
+          if (e instanceof Unready) {
+            run(
+              "UPDATE files SET status='arriving',match='null',looked=0,problem=?,claimed=? WHERE id=?",
+              e.message,
+              Date.now() + pause(),
+              f.id,
+            );
+            later();
+          } else
+            run(
+              "UPDATE files SET status='pending',problem=? WHERE id=?",
+              e instanceof Problem
+                ? e.message
+                : "Check file permissions and paths.",
+              f.id,
+            );
         } finally {
           clearInterval(timer);
         }
@@ -458,6 +578,10 @@ function shorter(title: string) {
  */
 async function identify(id: number, path: string) {
   const name = parsePath(path);
+  if (name.extra) {
+    run("UPDATE files SET looked=1 WHERE id=?", id);
+    return;
+  }
   const tv = name.season !== null;
   const episode = tv ? { season: name.season, episode: name.episode } : {};
   const known = name.id && (await byId(name.id, tv));
@@ -487,17 +611,14 @@ async function identify(id: number, path: string) {
         id,
       );
       const minutes = JSON.parse(file?.facts || "{}").duration / 60;
-      const fits =
-        match.runtime > 0 &&
-        Math.abs(minutes - match.runtime) <= Math.max(10, match.runtime * 0.15);
-      // Files move without review, so a film outside a library must also have
-      // the right length. Without a year, the length has to be known.
+      // Files move without review, so outside a library the length must be
+      // known and about right.
       const doubt =
         !name.structured &&
-        !known &&
-        !tv &&
-        !fits &&
-        (match.runtime > 0 || !name.year);
+        !(
+          match.runtime > 0 &&
+          Math.abs(minutes - match.runtime) <= match.runtime * 0.15
+        );
       if (
         !doubt &&
         one(
@@ -505,7 +626,7 @@ async function identify(id: number, path: string) {
           id,
         )
       )
-        decide(id, match);
+        decide(id, match, true);
     } catch (e) {
       if (!(e instanceof Missing)) throw e;
     }
@@ -543,6 +664,7 @@ export function enqueueMatch() {
 let running = false;
 export function wake() {
   tidy();
+  admitWaiting();
   runImports();
   if (running) return;
   running = true;
@@ -640,6 +762,8 @@ function destination(f: Row) {
   need(t && t !== "." && t !== "..", "Check title.");
   const tv = m.season != null,
     s = String(m.season).padStart(2, "0");
+  // One file with several episodes never takes the name of one of them.
+  const whole = tv && parsePath(f.path).several;
   const name =
     t +
     (tv
@@ -683,7 +807,11 @@ function destination(f: Row) {
     ? subfolders(show).find((n) => seasonFolder(n) === m.season) ||
       "Season " + s
     : "";
-  return join(show, season, name + " " + tags + extname(f.path));
+  return join(
+    show,
+    season,
+    whole ? basename(f.path) : name + " " + tags + extname(f.path),
+  );
 }
 function indexed(id: number) {
   const item = one(
@@ -785,20 +913,36 @@ async function catalogue(
     JSON.stringify(m),
   );
   const title = one("SELECT id FROM titles WHERE identity=?", key)!.id;
-  const loc = run(
-    "INSERT OR IGNORE INTO locations(path,hash,title,source,placed) VALUES(?,?,?,?,?)",
-    path,
-    hash,
-    title,
-    source,
-    placed ? 1 : 0,
-  );
-  if (!loc.changes) return;
+  const old = one("SELECT rowid id,hash FROM locations WHERE path=?", path);
+  if (old?.hash === hash) return;
+  let location = old?.id;
+  if (old) {
+    // The file that was here is gone, and this one took its name.
+    run(
+      "UPDATE locations SET hash=?,title=?,source=?,placed=? WHERE rowid=?",
+      hash,
+      title,
+      source,
+      placed ? 1 : 0,
+      old.id,
+    );
+    run("DELETE FROM captions WHERE location=?", old.id);
+  } else
+    location = Number(
+      run(
+        "INSERT INTO locations(path,hash,title,source,placed) VALUES(?,?,?,?,?)",
+        path,
+        hash,
+        title,
+        source,
+        placed ? 1 : 0,
+      ).lastInsertRowid,
+    );
   for (const n of captions) {
     const language = n.slice(stem.length + 1).split(".");
     run(
       "INSERT INTO captions(location,path,lang) VALUES(?,?,?)",
-      Number(loc.lastInsertRowid),
+      location,
       join(dirname(origin), n),
       language.length > 1 ? language[0] : "und",
     );
