@@ -4,6 +4,10 @@
 
 Check [Common](docs/common.md) and current package exports before implementing a helper or component. Reuse compatible shared code and propose general improvements upstream. Keep domain operations in a framework-free core shared by the UI, MCP and workers.
 
+## Fewer taps is better
+
+Count the taps in every flow and remove those that are not needed. Act as soon as the answer is known, whether the person chose it or it was determined with confidence. Ask only real questions, never ones a novice cannot answer: pick a good default and keep the alternative in Settings. Let people correct mistakes later instead of confirming up front. See the [design rules](design/README.md).
+
 ## Responsible external service use
 
 - Serve views from local data. Rendering, navigation, hover, prefetch, polling and playback must never trigger provider requests, including browser requests for remote artwork. Library search queries the local index. Use local placeholders for missing data.
