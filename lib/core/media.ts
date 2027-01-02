@@ -10,6 +10,9 @@ import {
   unlinkSync,
   statSync,
   readdirSync,
+  openSync,
+  readSync,
+  closeSync,
 } from "node:fs";
 import { readdir, copyFile, constants } from "node:fs/promises";
 import { join, basename, dirname, extname, relative, resolve } from "node:path";
@@ -127,7 +130,7 @@ export function ignore(folder: string) {
   const name = named(folder);
   run("INSERT OR IGNORE INTO ignored VALUES(?)", name);
   for (const f of all(
-    "SELECT id,path FROM files WHERE status IN ('pending','queued','arriving')",
+    "SELECT id,path FROM files WHERE status IN ('pending','queued','arriving','broken')",
   ))
     if (within(f.path, name)) run("DELETE FROM files WHERE id=?", f.id);
 }
@@ -250,50 +253,97 @@ async function complete(abs: string, digest: string) {
     return false;
   }
 }
+/**
+ * Looks through a file for parts that never arrived: stretches of nothing but
+ * zeros, and places that will not decode. A preallocated or sparse download
+ * has a whole index and the right size, so only its contents tell.
+ */
+async function unsound(abs: string, duration: number) {
+  const { size, blocks } = statSync(abs);
+  const chunk = Math.min(65536, size),
+    // Holes, or compression as on btrfs and ZFS: look closer to tell which.
+    most = blocks * 512 < size * 0.9 ? 1024 : 256,
+    samples = Math.max(1, Math.min(most, Math.ceil(size / chunk)));
+  const buffer = Buffer.alloc(chunk),
+    zeros = Buffer.alloc(chunk),
+    file = openSync(abs, "r");
+  try {
+    for (let i = 0; i < samples; i++) {
+      const at = Math.floor(((size - chunk) * i) / Math.max(1, samples - 1));
+      readSync(file, buffer, 0, chunk, at);
+      if (buffer.equals(zeros)) return "Part of it is empty.";
+    }
+  } finally {
+    closeSync(file);
+  }
+  const points = [0, 0.25, 0.5, 0.75].map((p) => p * duration);
+  points.push(Math.max(0, duration - 3));
+  for (const at of points)
+    try {
+      const { stdout, stderr } = await promisify(execFile)(
+        "ffmpeg",
+        [
+          ...["-v", "error", "-xerror", "-nostdin"],
+          ...["-protocol_whitelist", "file,pipe", "-ss", String(at)],
+          ...["-i", abs, "-map", "0:v:0", "-frames:v", "8"],
+          ...["-f", "framemd5", "-"],
+        ],
+        { timeout: 30000, maxBuffer: 1000000 },
+      );
+      if (stderr.trim() || !/^\d/m.test(stdout))
+        return "Part of it won't play.";
+    } catch {
+      return "Part of it won't play.";
+    }
+}
 const skipped = (path: string) =>
   one("SELECT id FROM files WHERE path=? AND status='skipped'", path);
 const pause = () => Math.max(quiet.ms, 1000);
 /**
- * Lists one file. A file that is still changing or not whole waits, and is
- * looked at again later.
+ * Lists one file. A file that is still changing waits and is looked at again.
+ * One that has stopped changing but is not whole becomes a question.
  */
 async function admit(file: string) {
-  const abs = safe(file);
+  const abs = safe(file),
+    seen = stamp(abs),
+    trusted = one("SELECT trusted FROM files WHERE path=?", file)?.trusted;
   let now: { stamp: string; hash: string } | undefined,
-    reason = "",
+    status = "pending",
+    reason: string | null = null,
     failure: unknown;
-  if (!calm(abs) || unfinished(abs)) reason = "Waiting for it to finish.";
+  if (!calm(abs) || unfinished(abs))
+    [status, reason] = ["arriving", "Waiting for it to finish."];
   else
     try {
       now = await read(file);
-      if (!(await complete(abs, now.hash))) reason = "Looks incomplete.";
+      if (trusted !== now.stamp && !(await complete(abs, now.hash)))
+        [status, reason] = ["broken", "Looks incomplete."];
     } catch (e) {
-      reason = "Can't be read yet.";
+      [status, reason] = ["broken", "Can't be read."];
       failure = e;
     }
   // Ignored, skipped or imported while it was being read.
   if (ignored(file) || known(file) || skipped(file)) return;
-  if (reason) {
-    run(
-      "INSERT OR REPLACE INTO files(path,stamp,hash,match,status,problem,claimed) VALUES(?,'','','null','arriving',?,?)",
-      file,
-      reason,
-      Date.now() + pause(),
-    );
-    later();
-    if (failure) throw failure;
-    return;
-  }
-  // A file that changed keeps the match or name chosen for it.
-  const old = one("SELECT match,candidates FROM files WHERE path=?", file);
+  // What a person chose stays with the file. A match made automatically is
+  // made again.
+  const old = one("SELECT * FROM files WHERE path=?", file);
+  const chosen = !!old && old.match !== "null" && !old.auto;
   run(
-    "INSERT OR REPLACE INTO files(path,stamp,hash,match,status,candidates) VALUES(?,?,?,?,'pending',?)",
+    "INSERT OR REPLACE INTO files(path,stamp,hash,match,status,candidates,looked,keep_both,trusted,problem,claimed) VALUES(?,?,?,?,?,?,?,?,?,?,?)",
     file,
-    now!.stamp,
-    now!.hash,
-    old?.match || "null",
+    now?.stamp ?? (status === "broken" ? seen : ""),
+    now?.hash ?? "",
+    chosen ? old.match : "null",
+    status,
     old?.candidates || "[]",
+    chosen ? 1 : 0,
+    old?.keep_both || 0,
+    old?.trusted ?? null,
+    reason,
+    status === "arriving" ? Date.now() + pause() : 0,
   );
+  if (status === "arriving") later();
+  if (failure) throw failure;
 }
 let timer: NodeJS.Timeout | undefined;
 function later() {
@@ -306,12 +356,19 @@ let admitting = false;
 /** Looks again at the files that were not ready. */
 function admitWaiting() {
   if (admitting) return;
-  if (!one("SELECT id FROM files WHERE status='arriving'")) return;
-  later();
-  const due = all(
-    "SELECT path FROM files WHERE status='arriving' AND claimed<?",
-    Date.now(),
+  const rows = all(
+    "SELECT path,status,stamp,claimed FROM files WHERE status IN ('arriving','broken')",
   );
+  if (rows.some((f) => f.status === "arriving")) later();
+  // A broken file is looked at again once it changes.
+  const due = rows.filter((f) => {
+    if (f.status === "arriving") return f.claimed < Date.now();
+    try {
+      return stamp(safe(f.path)) !== f.stamp;
+    } catch {
+      return true;
+    }
+  });
   if (!due.length) return;
   admitting = true;
   void (async () => {
@@ -319,10 +376,13 @@ function admitWaiting() {
       for (const { path } of due)
         try {
           if (ignored(path) || !existsSync(safe(path)))
-            run("DELETE FROM files WHERE path=? AND status='arriving'", path);
+            run(
+              "DELETE FROM files WHERE path=? AND status IN ('arriving','broken')",
+              path,
+            );
           else await admit(path);
         } catch {
-          /* it stays listed as waiting */
+          /* it stays listed */
         }
       enqueueMatch();
     } finally {
@@ -330,10 +390,44 @@ function admitWaiting() {
     }
   })();
 }
+/** Brings a skipped file back, or uses one that failed a check anyway. */
+export function restore(id: number) {
+  const f = one(
+    "SELECT path,status FROM files WHERE id=? AND status IN ('skipped','broken')",
+    id,
+  );
+  if (!f) return;
+  run(
+    "UPDATE files SET status='arriving',claimed=0,trusted=? WHERE id=?",
+    f.status === "broken" ? stamp(safe(f.path)) : null,
+    id,
+  );
+  wake();
+}
+/**
+ * A skip holds for the file that was skipped. Other content saved under the
+ * same name is a new file.
+ */
+async function replaced(file: string) {
+  const row = one(
+    "SELECT id,stamp,hash FROM files WHERE path=? AND status='skipped'",
+    file,
+  );
+  if (!row) return true;
+  const abs = safe(file);
+  if (!row.hash || row.stamp === stamp(abs) || !calm(abs)) return false;
+  const now = stamp(abs);
+  if ((await hash(abs)) === row.hash) {
+    run("UPDATE files SET stamp=? WHERE id=?", now, row.id);
+    return false;
+  }
+  run("DELETE FROM files WHERE id=?", row.id);
+  return true;
+}
 export async function scan(folder: string, id: number) {
   for await (const file of walk(folder)) {
     try {
-      if (ignored(file) || known(file) || skipped(file)) continue;
+      if (ignored(file) || known(file) || !(await replaced(file))) continue;
       if (
         one(
           "SELECT id FROM files WHERE path=? AND stamp=?",
@@ -367,7 +461,7 @@ function queueStructured() {
   for (const f of pending())
     if (f.status === "pending" && !f.problem && f.match?.remote)
       if (parsePath(f.path).structured && !parsePath(f.path).several)
-        decide(f.id, f.match, true);
+        decide(f.id, f.match, !!f.auto);
 }
 /** A title chosen by a person, or taken with one tap. */
 export async function choose(id: number, choice: Row) {
@@ -457,6 +551,8 @@ const finished = (move: number) =>
   run("UPDATE moves SET done=? WHERE id=?", Date.now(), move);
 /** An automatic import found the file changing after all. It waits again. */
 class Unready extends Problem {}
+/** An automatic import found part of the file missing. A person decides. */
+class Broken extends Problem {}
 /**
  * Imports one decided file. Every step can be repeated, so a crash anywhere
  * is picked up by running it again.
@@ -495,6 +591,13 @@ async function importFile(f: Row) {
       need(f.keep_both, "A different file has this name.");
       dest = suffixed(dest, f.hash, f.id);
     }
+  }
+  // Nothing moves by itself before its contents are checked.
+  if (!move && dest !== f.path && f.auto && f.trusted !== f.stamp) {
+    const facts = one("SELECT facts FROM assets WHERE hash=?", f.hash)!.facts;
+    const reason = await unsound(safe(f.path), JSON.parse(facts).duration);
+    if (reason) throw new Broken(reason);
+    need(stamp(safe(f.path)) === f.stamp, "The file changed.");
   }
   if (!move && dest !== f.path) {
     const id = record(f.id, f.path, dest, mode);
@@ -547,7 +650,13 @@ export function runImports() {
               f.id,
             );
             later();
-          } else
+          } else if (e instanceof Broken)
+            run(
+              "UPDATE files SET status='broken',problem=? WHERE id=?",
+              e.message,
+              f.id,
+            );
+          else
             run(
               "UPDATE files SET status='pending',problem=? WHERE id=?",
               e instanceof Problem

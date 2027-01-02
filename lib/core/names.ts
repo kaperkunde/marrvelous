@@ -37,8 +37,9 @@ const ids = /[[{](tmdb|tvdb|imdb)(?:id)?[-= ](tt\d+|\d+)[\]}]/gi;
 const generic = /^(movie|video|film|main|feature|title|disc ?\d*|vts.*|\d)$/i;
 const marker =
   /(?<![a-z0-9])(?:s(\d{1,2})[ ._-]?e(\d{1,3})|(\d{1,2})x(\d{2,3})(?!\d))/i;
+// "E01E02", "E01-E02", "E01-02", "E01 to E03", "1x02-03".
 const several =
-  /s\d+[ ._-]?e\d+(?:[ ._+&-]{0,3}(?:s\d+[ ._-]?)?e\d+|-\d+(?![\dp]))|(?<![a-z0-9])\d{1,2}x\d{2,3}(?:[ ._+&-]{0,3}(?:\d{1,2}x\d{2,3}|e\d+)|-\d{2,3}(?![\dp]))/i;
+  /(?:s\d+[ ._-]?e\d+|(?<![a-z0-9])\d{1,2}x\d{2,3})(?:[ ._+&-]{0,3}(?:s\d+[ ._-]?)?e\d+|[ ._+&-]{0,3}\d{1,2}x\d{2,3}|-\d{1,3}(?![\dp])|[ ._-]{0,3}(?:to|thru|through|and)[ ._-]{1,3}(?:s\d+[ ._-]?)?(?:e\d+|\d{1,3}(?![\dp])))/i;
 // The suffixes and folder names that Plex and TRaSH libraries use for extras.
 const extraFile =
   /(?:-(?:trailer|sample|scene|clip|interview|behindthescenes|deleted|deletedscene|featurette|short|other)|(?:^|[ ._])(?:trailer|sample))$|^sample[-._ ]/i;

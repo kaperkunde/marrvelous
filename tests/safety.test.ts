@@ -1,8 +1,13 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  closeSync,
   existsSync,
   mkdirSync,
+  openSync,
+  ftruncateSync,
+  writeSync,
+  statSync,
   mkdtempSync,
   readFileSync,
   unlinkSync,
@@ -34,6 +39,10 @@ const films: Record<number, [string, string, number]> = {
   51: ["Birthday", "2011", 9],
   52: ["Secret", "2001", 10],
   70: ["Arrival", "2016", 5],
+  80: ["Sparse", "2002", 5],
+  81: ["Filled", "2003", 5],
+  82: ["Whole", "2004", 5],
+  83: ["Otter", "2001", 10],
 };
 const shows: Record<number, [string, string]> = {
   1396: ["Breaking Bad", "2008"],
@@ -194,4 +203,95 @@ test("a changing or incomplete file waits, and imports by itself", async () => {
   assert.equal(rows.length, 1);
   assert.notEqual(rows[0].hash, old.hash);
   assert.ok(here(old.path));
+});
+
+test("a file with its index in front and data missing is not moved", async () => {
+  quiet(0);
+  mkdirSync(root + "/Gaps", { recursive: true });
+  execFileSync("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=10:d=300"],
+    ...["-c:v", "libx264", "-g", "50", "-movflags", "+faststart"],
+    base + "/full.mp4",
+  ]);
+  const full = readFileSync(base + "/full.mp4");
+  const part = (path: string, write: (fd: number) => void) => {
+    const fd = openSync(root + "/" + path, "w");
+    write(fd);
+    closeSync(fd);
+  };
+  // Sparse: the full size, a third of the data, and the end.
+  part("Gaps/Sparse 2002.mp4", (fd) => {
+    ftruncateSync(fd, full.length);
+    writeSync(fd, full, 0, Math.floor(full.length * 0.31), 0);
+    const end = full.length - 100000;
+    writeSync(fd, full, end, 100000, end);
+  });
+  // Preallocated with zeros, with a gap in the middle.
+  const zeroed = Buffer.from(full);
+  zeroed.fill(0, Math.floor(full.length * 0.4), Math.floor(full.length * 0.7));
+  writeFileSync(root + "/Gaps/Filled 2003.mp4", zeroed);
+  writeFileSync(root + "/Gaps/Whole 2004.mp4", full);
+  await scanned();
+  stays("Gaps/Sparse 2002.mp4", "Gaps/Filled 2003.mp4");
+  assert.ok(!here("Gaps/Whole 2004.mp4"), "the whole one imports by itself");
+  const asked = (await action(admin, "imports", {})) as {
+    broken: { id: number; path: string; problem: string }[];
+    waiting: unknown[];
+  };
+  assert.equal(
+    asked.broken.filter((f) => f.path.startsWith("Gaps/")).length,
+    2,
+  );
+  assert.ok(asked.broken.every((f) => f.problem));
+  assert.equal(asked.waiting.length, 0);
+});
+
+test("a name a person gave stays with a file that waits again", async () => {
+  video("Own/Otter 2001.mp4");
+  // Something else has the name it would get.
+  const taken = "Movies/Our otters/Our otters [36p][h264].mp4";
+  mkdirSync(dirname(root + "/" + taken), { recursive: true });
+  writeFileSync(root + "/" + taken, "someone else's");
+  set("key", "");
+  await scanned();
+  const named = () =>
+    one("SELECT match,status FROM files WHERE path='Own/Otter 2001.mp4'")!;
+  const id = media.pending().find((f) => f.path.startsWith("Own/"))!.id;
+  await action(admin, "custom", { id, title: "Our otters" });
+  await settled(one);
+  set("key", box().seal("fixture"));
+  utimesSync(root + "/Own/Otter 2001.mp4", 1, 1);
+  quiet(2000);
+  await scanned();
+  assert.equal(named().status, "arriving");
+  assert.match(named().match, /Our otters/);
+  await delay(2100);
+  quiet(0);
+  await scanned();
+  assert.match(named().match, /Our otters/);
+  stays("Own/Otter 2001.mp4");
+});
+
+test("a skipped file can come back, and other content is a new file", async () => {
+  set("key", "");
+  video("Skips/one.mp4");
+  await scanned();
+  const id = media.pending().find((f) => f.path === "Skips/one.mp4")!.id;
+  await action(admin, "skip", { id });
+  const listed = (await action(admin, "imports", {})) as {
+    skipped: { path: string }[];
+  };
+  assert.ok(listed.skipped.some((f) => f.path === "Skips/one.mp4"));
+  await action(admin, "restore", { id });
+  const back = () => media.pending().some((f) => f.path === "Skips/one.mp4");
+  for (let i = 0; i < 100 && !back(); i++) await delay(50);
+  assert.ok(back());
+  await action(admin, "skip", {
+    id: media.pending().find((f) => f.path === "Skips/one.mp4")!.id,
+  });
+  await scanned();
+  assert.ok(!back());
+  video("Skips/one.mp4");
+  await scanned();
+  assert.ok(back());
 });

@@ -63,7 +63,7 @@ const descriptions: Record<string, string> = {
     "List subfolders relative to the mounted data root. Start with an empty string.",
   scan: "Queue an incremental scan of a relative folder.",
   imports:
-    "Read scan progress, files that need a decision or are importing, files waiting to finish, their problems, and ignored folders.",
+    "Read scan progress, files that need a decision or are importing, files waiting to finish, broken and skipped files, their problems, and ignored folders.",
   search_tmdb: "Search TMDB by name. Use tv for series.",
   match:
     "Match a pending file ID, or several episode IDs of one show, to a TMDB ID. This imports at once: files outside a library structure are moved or copied, per settings, with no plan or approval.",
@@ -72,6 +72,8 @@ const descriptions: Record<string, string> = {
   edit: "Edit title metadata and optional base64 artwork.",
   refresh: "Refresh a TMDB title while preserving edits.",
   skip: "Leave an unmatched file untouched.",
+  restore:
+    "Bring back a skipped file, or use a broken file anyway despite its failed check. Both are listed by imports. A certain match may then import at once.",
   ignore_folder:
     "Ignore a folder and its subfolders: pending entries leave the list and scans skip it. An empty string is the whole mount. Files stay untouched.",
   unignore_folder:

@@ -40,6 +40,8 @@ export function db() {
     ["files", "claimed", "INTEGER DEFAULT 0"],
     ["files", "keep_both", "INTEGER DEFAULT 0"],
     ["files", "auto", "INTEGER DEFAULT 0"],
+    // The stamp of a file that a person said to use despite a failed check.
+    ["files", "trusted", "TEXT"],
     // Everything indexed before files could stay in place was put there here.
     ["locations", "placed", "INTEGER DEFAULT 1"],
   ])

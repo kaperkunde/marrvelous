@@ -24,6 +24,7 @@ import {
   folders,
   enqueue,
   enqueueMatch,
+  restore,
   choose,
   ignore,
   unignore,
@@ -83,6 +84,7 @@ export const tools = {
   edit: z.object({ id, ...metadata }),
   refresh: z.object({ id }),
   skip: z.object({ id }),
+  restore: z.object({ id }),
   ignore_folder: z.object({ folder }),
   unignore_folder: z.object({ folder }),
   reorganize: z.object({ versions: z.array(id).min(1) }),
@@ -224,6 +226,12 @@ export async function action(c: Context, name: string, raw: Row) {
         waiting: all(
           "SELECT id,path,problem FROM files WHERE status='arriving' ORDER BY path",
         ),
+        broken: all(
+          "SELECT id,path,problem,hash FROM files WHERE status='broken' ORDER BY path",
+        ),
+        skipped: all(
+          "SELECT id,path FROM files WHERE status='skipped' ORDER BY path",
+        ),
         job,
         library: get("library"),
         mode: get("mode") || "move",
@@ -234,9 +242,12 @@ export async function action(c: Context, name: string, raw: Row) {
       return search(a.query, a.tv);
     case "skip":
       run(
-        "UPDATE files SET status='skipped' WHERE id=? AND status IN ('pending','queued','arriving')",
+        "UPDATE files SET status='skipped' WHERE id=? AND status IN ('pending','queued','arriving','broken')",
         a.id,
       );
+      return true;
+    case "restore":
+      restore(a.id);
       return true;
     case "ignore_folder":
       ignore(a.folder);

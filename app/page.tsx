@@ -532,11 +532,13 @@ export default function App() {
     imp.files.filter((f: Item) => f.status === "pending"),
   );
   const busy = imp.files.filter((f: Item) => f.status !== "pending");
+  const asked = questions.length + (imp.broken?.length || 0);
   const unscanned =
     imp.library != null &&
     !imp.job &&
     !imp.files.length &&
-    !imp.waiting?.length;
+    !imp.waiting?.length &&
+    !imp.broken?.length;
   function openTitle(t: Item) {
     P("title");
     T(t);
@@ -792,9 +794,8 @@ export default function App() {
           <h1>
             {unscanned
               ? "Nothing scanned yet"
-              : questions.length
-                ? questions.length +
-                  (questions.length > 1 ? " questions" : " question")
+              : asked
+                ? asked + (asked > 1 ? " questions" : " question")
                 : busy.length
                   ? "Importing…"
                   : imp.waiting?.length
@@ -825,6 +826,41 @@ export default function App() {
           {!imp.hasKey && !unscanned && (
             <button onClick={() => go("settings")}>Add TMDB key</button>
           )}
+          {imp.broken?.map((f: Item) => (
+            <div className="line" key={f.id}>
+              <div className="what">
+                <strong>{f.path.split("/").pop()}</strong>
+                <p role="alert">{f.problem}</p>
+                <small>{f.path}</small>
+              </div>
+              <div className="row">
+                {f.hash && (
+                  <button
+                    onClick={() =>
+                      api("restore", { id: f.id }).then(imports).catch(fail)
+                    }
+                  >
+                    Use anyway
+                  </button>
+                )}
+                <button
+                  onClick={() =>
+                    api("skip", { id: f.id }).then(imports).catch(fail)
+                  }
+                >
+                  Skip
+                </button>
+                <button
+                  onClick={() => {
+                    F(f);
+                    M("ignore");
+                  }}
+                >
+                  Ignore folder
+                </button>
+              </div>
+            </div>
+          ))}
           {imp.waiting?.map((f: Item) => (
             <div className="line" key={f.id}>
               <div className="what">
@@ -1006,6 +1042,23 @@ export default function App() {
                     }
                   >
                     Stop ignoring
+                  </button>
+                </div>
+              ))}
+            </>
+          )}
+          {!!imp.skipped?.length && (
+            <>
+              <h2>Skipped files</h2>
+              {imp.skipped.map((f: Item) => (
+                <div className="line" key={f.id}>
+                  /data/{f.path}
+                  <button
+                    onClick={() =>
+                      api("restore", { id: f.id }).then(imports).catch(fail)
+                    }
+                  >
+                    Bring back
                   </button>
                 </div>
               ))}
@@ -1265,39 +1318,41 @@ export default function App() {
                 </label>
                 <button className="primary">Save</button>
               </Form>
-              {panel === "edit" && title && (
-                <button onClick={() => fix(title)}>Fix match</button>
-              )}
-              {panel === "edit" && title && (
-                <button
-                  onClick={() =>
-                    api("reorganize", {
-                      versions: title.versions.map((v: Item) => v.id),
-                    })
-                      .then((plan) => {
-                        A(plan);
-                        M("review");
+              <div className="row">
+                {panel === "edit" && title && (
+                  <button onClick={() => fix(title)}>Fix match</button>
+                )}
+                {panel === "edit" && title && (
+                  <button
+                    onClick={() =>
+                      api("reorganize", {
+                        versions: title.versions.map((v: Item) => v.id),
                       })
-                      .catch(fail)
-                  }
-                >
-                  Reorganize files
-                </button>
-              )}
-              {panel === "edit" && title?.remote && (
-                <button
-                  onClick={() =>
-                    api("refresh", { id: title.id })
-                      .then(() => {
-                        close();
-                        refresh();
-                      })
-                      .catch(fail)
-                  }
-                >
-                  Refresh metadata
-                </button>
-              )}
+                        .then((plan) => {
+                          A(plan);
+                          M("review");
+                        })
+                        .catch(fail)
+                    }
+                  >
+                    Reorganize files
+                  </button>
+                )}
+                {panel === "edit" && title?.remote && (
+                  <button
+                    onClick={() =>
+                      api("refresh", { id: title.id })
+                        .then(() => {
+                          close();
+                          refresh();
+                        })
+                        .catch(fail)
+                    }
+                  >
+                    Refresh metadata
+                  </button>
+                )}
+              </div>
             </>
           )}
           {panel === "unsupported" && (

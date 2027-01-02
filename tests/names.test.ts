@@ -80,6 +80,7 @@ test("names and folders give the whole title", () => {
     "Show.S01E01E02.mkv",
     "Show.S01E01-S01E02.mkv",
     "Show 1x02-03.mkv",
+    "Show S01E01 to E03.mkv",
   ])
     assert.ok(parsePath(name).several, name);
   assert.ok(!parsePath("Show.S01E01-1080p.mkv").several);
