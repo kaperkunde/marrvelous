@@ -56,3 +56,15 @@ export function withDolby(mkv: Buffer, profile: number, compatible: number) {
   }
   return Buffer.concat(out);
 }
+export const hex = (s: string) => Buffer.from(s, "hex");
+/** A Matroska element with a size of eight bytes. */
+export function element(id: string, data: Buffer) {
+  const size = Buffer.alloc(8);
+  size.writeBigUInt64BE(BigInt(data.length) | (1n << 56n));
+  return Buffer.concat([hex(id), size, data]);
+}
+export function number(n: number) {
+  const b = Buffer.alloc(8);
+  b.writeBigUInt64BE(BigInt(n));
+  return b;
+}

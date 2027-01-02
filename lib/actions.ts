@@ -34,7 +34,7 @@ import {
   wake,
 } from "./core/media";
 import { details, upload, search as searchTmdb, Missing } from "./core/catalog";
-import { known, streams } from "./core/stream";
+import { known, streams, watching } from "./core/stream";
 import { parsePath, showKey } from "./core/names";
 import {
   brief,
@@ -246,6 +246,7 @@ export async function action(c: Context, name: string, raw: Row) {
     };
   }
   if (name === "progress") {
+    watching();
     need(one("SELECT id FROM titles WHERE id=?", a.title), "Unknown title.");
     // The player saves 0 at the end. Without an earlier position it never began.
     if (

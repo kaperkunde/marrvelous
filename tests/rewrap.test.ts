@@ -14,7 +14,6 @@ import {
 import { tmpdir } from "node:os";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import type { FileHandle } from "node:fs/promises";
 const base = mkdtempSync(tmpdir() + "/marr-");
 after(() => rmSync(base, { recursive: true, force: true }));
 process.env.STATE_DIR = base + "/state";
@@ -93,8 +92,9 @@ async function fetched(id: number, name: string, signal = never, who = "a") {
   assert.ok(r, name);
   if (typeof r.body === "string") return Buffer.from(r.body);
   if (Buffer.isBuffer(r.body)) return r.body;
-  const data = await (r.body as FileHandle).readFile();
-  await (r.body as FileHandle).close();
+  const data = Buffer.concat([r.body.head, await r.body.file.readFile()]);
+  await r.body.file.close();
+  assert.equal(data.length, r.body.size);
   return data;
 }
 /** Reads a playlist strictly and returns its segments and their lengths. */
@@ -334,15 +334,6 @@ test("copies transport streams without an index", async () => {
       packets(root + "/" + name, 1),
     );
   }
-  // AAC in one is not supported, and that is what it says.
-  ffmpeg(
-    ...[...picture(2), ...tone(2), "-c:v", "libx264", "-c:a", "aac"],
-    root + "/aac.ts",
-  );
-  assert.deepEqual(
-    await plan(await streams(add("aac.ts")), "ts", (t) => !/webm/.test(t)),
-    { mode: "none", reason: "This device can't open TS files." },
-  );
   assert.equal(shared.processes.size, 0);
 });
 

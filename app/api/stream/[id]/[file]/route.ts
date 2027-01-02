@@ -30,15 +30,14 @@ export async function GET(req: Request, { params }: Params) {
         headers,
       });
     }
-    headers.set("Content-Length", String((await body.stat()).size));
+    headers.set("Content-Length", String(body.size));
     if (req.method === "HEAD") {
-      await body.close();
+      await body.file.close();
       return new Response(null, { headers });
     }
-    return new Response(
-      Readable.toWeb(body.createReadStream()) as ReadableStream,
-      { headers },
-    );
+    const stream = body.file.createReadStream();
+    stream.unshift(body.head);
+    return new Response(Readable.toWeb(stream) as ReadableStream, { headers });
   } catch (e) {
     return new Response(e instanceof Problem ? e.message : null, {
       status: 503,
