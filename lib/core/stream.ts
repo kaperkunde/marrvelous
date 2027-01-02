@@ -1,5 +1,13 @@
 import { execFile, spawn } from "node:child_process";
-import { mkdir, open, rm, writeFile, type FileHandle } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
+import {
+  mkdir,
+  open,
+  readFile,
+  rm,
+  writeFile,
+  type FileHandle,
+} from "node:fs/promises";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
@@ -10,6 +18,7 @@ import {
   FileSource,
   frames,
   openMkv,
+  pace,
   Source,
   unreadable,
   type Frame,
@@ -17,7 +26,7 @@ import {
   type MkvTrack,
 } from "./matroska";
 import { safe } from "./media";
-import { indexTs } from "./mpegts";
+import { Aac, cutAt, indexTs, since, unwrapped, type Ts } from "./mpegts";
 import type { Sound, Streams } from "./playable";
 /**
  * Plays files whose container a browser can't open. The video and sound are
@@ -34,13 +43,15 @@ export const limits = {
   idle: 10 * 60000,
   /** Longest wait for one segment. */
   wait: 120000,
+  /** Bytes a second that looking into files ahead may read. */
+  ahead: 20 * 2 ** 20,
 };
 /** Raise when what is saved per file changes. */
-const version = 1;
+const version = 2;
 const second = 1e9,
   /** Segments end at the last keyframe within this time, as Apple advises. */
   target = 6 * second,
-  /** Past these a segment is too much to hold in memory. */
+  /** Past these a segment is too much to keep. */
   longest = 120 * second,
   largest = 2 ** 29;
 
@@ -51,7 +62,11 @@ type Part = {
   header: string;
   scale: number;
   frame: number;
-  adts?: boolean;
+  /** AAC in a transport stream: the packets it is in. */
+  adts?: number;
+  /** A frame of silence, for where the sound stops. Or else its first frame. */
+  quiet?: string;
+  silent?: boolean;
   /** When its first frame plays, which the others line up with. */
   phase: number;
   track: MkvTrack;
@@ -61,8 +76,10 @@ type Layout = {
   size: number;
   kind: "mkv" | "ts";
   timescale: number;
-  /** PAT and PMT, for a transport stream. */
-  tables?: string;
+  /** For a transport stream, whose points are wishes: cutAt finds the real. */
+  ts?: Ts;
+  /** What its clock is moved by, in case that wraps. */
+  base?: number;
   origin: number;
   end: number;
   points: Key[];
@@ -90,8 +107,10 @@ type Shared = {
   active: Map<string, number>;
   queue: { viewer: string; go: () => void }[];
   jobs: Map<string, Job>;
-  kept: Map<string, { size: number; used: number }>;
-  preparing: Map<string, Promise<void>>;
+  kept: Map<string, { dir: string; size: number; used: number }>;
+  preparing: Map<string, { done: Promise<void>; urgent: boolean }>;
+  cuts: Map<string, Key>;
+  lines: Map<string, Promise<Frame[]>>;
   failed: Set<string>;
   processes: Set<number>;
   ready?: Promise<unknown>;
@@ -105,12 +124,16 @@ export const shared: Shared = (store[Symbol.for("marrvelous.stream")] ??= {
   jobs: new Map(),
   kept: new Map(),
   preparing: new Map(),
+  cuts: new Map(),
+  lines: new Map(),
   failed: new Set(),
   processes: new Set(),
   served: 0,
   background: false,
 });
 const folder = join(state, "segments");
+/** Something is being watched, so other reading waits. */
+export const watching = () => void (shared.served = Date.now());
 
 /* Turns */
 function next() {
@@ -187,6 +210,7 @@ const unplugged = (e: unknown) =>
 
 /* What is in a file */
 async function tool(name: string, args: string[], signal?: AbortSignal) {
+  await pace.getStore()?.(2 ** 23);
   const { stdout } = await promisify(execFile)(name, args, {
     ...{ timeout: 60000, maxBuffer: 2 ** 26, signal },
     ...{ killSignal: "SIGKILL", encoding: "buffer" },
@@ -198,6 +222,39 @@ const samples: Record<string, number> = {
   ...{ aac: 1024, ac3: 1536, eac3: 1536, mp3: 1152, opus: 960, flac: 0 },
   alac: 0,
 };
+/**
+ * One frame of silence like the frames of a track. Sound that ends before the
+ * picture goes on with it, as players expect sound in every segment.
+ */
+async function silence(s: Row) {
+  const raw = { ac3: "ac3", eac3: "eac3", aac: "adts" }[String(s.codec_name)];
+  if (!raw || !s.channel_layout || /^HE/.test(s.profile ?? "")) return {};
+  try {
+    const made = await tool("ffmpeg", [
+      ...["-v", "error", "-nostdin", "-f", "lavfi", "-i"],
+      `anullsrc=r=${Number(s.sample_rate)}:cl=${s.channel_layout}`,
+      ...["-c:a", s.codec_name, "-frames:a", "4"],
+      ...(raw !== "adts" && s.bit_rate ? ["-b:a", String(s.bit_rate)] : []),
+      ...["-f", raw, "pipe:1"],
+    ]);
+    const frames: Buffer[] = [];
+    for (let at = 0; at + 7 < made.length;) {
+      const size =
+        raw === "adts"
+          ? ((made[at + 3] & 3) << 11) |
+            (made[at + 4] << 3) |
+            (made[at + 5] >> 5)
+          : made.length / 4;
+      if (!Number.isInteger(size) || size < 8) return {};
+      frames.push(made.subarray(at + (raw === "adts" ? 7 : 0), at + size));
+      at += size;
+    }
+    const last = frames.at(-1);
+    return last ? { quiet: last.toString("base64"), silent: true } : {};
+  } catch {
+    return {}; // More channels than the encoder knows.
+  }
+}
 const texts = ["subrip", "ass", "ssa", "webvtt"];
 async function examine(path: string, file: FileHandle, facts: Row) {
   const { streams } = JSON.parse(
@@ -253,7 +310,10 @@ async function examine(path: string, file: FileHandle, facts: Row) {
   const sounds: Sound[] = [];
   for (const s of audio) {
     // Transport streams put a small header of their own on each AAC frame.
-    const adts = facts.container === "mpegts" && s.codec_name === "aac";
+    const adts =
+      facts.container === "mpegts" && s.codec_name === "aac"
+        ? Number(s.id)
+        : undefined;
     const made =
         s.codec_name in samples
           ? await header(s, adts ? ["-bsf:a", "aac_adtstoasc"] : [])
@@ -266,6 +326,7 @@ async function examine(path: string, file: FileHandle, facts: Row) {
         id: s.index,
         name: "audio-" + s.index,
         adts,
+        ...(await silence(s)),
         header: made.toString("base64"),
         scale: rate,
         frame: (samples[s.codec_name] * wide * second) / rate,
@@ -323,11 +384,12 @@ async function examine(path: string, file: FileHandle, facts: Row) {
       : undefined;
   if (!kind || !parts.length || parts[0].name !== "video") return { info };
   try {
-    const layout =
+    const layout: Layout =
       kind === "mkv"
         ? await layoutMkv(file, facts.size, { parts, video, audio, subtitles })
         : await layoutTs(file, facts.size, parts);
-    layout.points = spaced(layout.points, layout.end);
+    if (!layout.ts)
+      layout.points = spaced(layout.points, layout.end, layout.size);
     await setPhases(layout, file);
     info.rewrap = true;
     info.text = layout.texts.map(({ id }) => {
@@ -387,7 +449,10 @@ async function layoutMkv(file: FileHandle, size: number, found: Found) {
   // The first picture that can start, and how far the last stretch goes.
   let origin = NaN,
     end = 0;
-  const head = new FileSource(file, mkv.clusters, 1 << 16);
+  const head = new FileSource(
+    ...([file, mkv.clusters, 1 << 16, undefined] as const),
+    mkv.clusters + 2 ** 28,
+  );
   for await (const f of frames(head, video, mkv.scale, true))
     if (f.key) {
       origin = f.time;
@@ -398,6 +463,7 @@ async function layoutMkv(file: FileHandle, size: number, found: Found) {
     [origin, mkv.clusters],
     ...mkv.keys.filter((k) => k[0] > origin + 5e6),
   ];
+  need(size - points[points.length - 1][1] < largest, unreadable);
   const tail = new FileSource(file, points[points.length - 1][1], 1 << 14);
   for await (const f of frames(tail, video, mkv.scale, true))
     if (f.track) end = Math.max(end, f.time + parts[0].frame);
@@ -411,24 +477,58 @@ async function layoutTs(
   size: number,
   found: Found["parts"],
 ): Promise<Layout> {
-  // ffmpeg can't pass AAC on from these without a file to go back in.
-  need(!found.some((p) => p.adts), unreadable);
   const ts = await indexTs(file, size, (target / second) * 90000);
-  const ns = (ticks: number) => (ticks / 90000) * second;
+  const wraps = ts.start + ts.last + 20 * 90000 >= 2 ** 33,
+    base = wraps ? 10 * 90000 : ts.start;
+  let number = 0;
   const parts = found.map((p, i) => ({
     ...{ ...p, phase: 0 },
-    track: { number: i + 1, type: i ? 2 : 1, frame: p.frame },
+    // ffmpeg numbers what it passes on. AAC goes past it.
+    track: {
+      number: p.adts === undefined ? ++number : 1000 + i,
+      ...{ type: i ? 2 : 1, frame: p.frame },
+    },
   }));
+  need(ts.gap * second < longest * 90000, unreadable);
+  const points: Key[] = [];
+  for (let t = 0; !t || t < ts.last - ts.step / 3; t += ts.step)
+    points.push([clockTime(base + t), 0]);
   return {
-    ...{ size, kind: "ts", timescale: 1e6, tables: ts.tables },
-    origin: ns(ts.start),
-    end: ns(ts.start + ts.last) + parts[0].frame,
-    points: ts.keys.map(([t, pos]) => [ns(ts.start + t), pos]),
-    ...{ parts, texts: [] },
+    ...{ size, kind: "ts", timescale: 1e6, ts, base },
+    origin: clockTime(base),
+    end: clockTime(base + ts.last) + parts[0].frame,
+    ...{ points, parts, texts: [] },
   };
 }
+const clockTime = (ticks: number) => (ticks / 90000) * second;
+/** Where a segment starts. Looked up in a transport stream, and kept. */
+async function startOf(
+  layout: Layout,
+  file: FileHandle,
+  hash: string,
+  n: number,
+  signal: AbortSignal,
+): Promise<Key> {
+  const { ts, base = 0, points, size } = layout;
+  if (!ts) return points[n];
+  const key = hash + "-" + n,
+    known = shared.cuts.get(key);
+  if (known) return known;
+  const [t, pos] = await cutAt(file, ts, size, n * ts.step, signal);
+  const cut: Key = [clockTime(base + t), pos];
+  shared.cuts.set(key, cut);
+  trim(shared.cuts, 5000);
+  return cut;
+}
+/** Keeps the newest entries. */
+function trim(map: Map<string, unknown>, most: number) {
+  for (const key of map.keys()) {
+    if (map.size <= most) return;
+    map.delete(key);
+  }
+}
 /** Keeps the keyframes that segments start at. */
-function spaced(keys: Key[], end: number) {
+function spaced(keys: Key[], end: number, size: number) {
   const points = [keys[0]];
   for (let i = 1; i < keys.length; i++) {
     const from = points[points.length - 1][0],
@@ -437,11 +537,12 @@ function spaced(keys: Key[], end: number) {
   }
   for (let i = 0; i < points.length; i++) {
     const [time, pos] = points[i],
-      [until, stop] = points[i + 1] ?? [end, 0];
+      [until, stop] = points[i + 1] ?? [end, size];
     need(
       until > time &&
         until - time < longest &&
-        (!stop || (stop >= pos && stop - pos < largest)),
+        stop >= pos &&
+        stop - pos < largest,
       unreadable,
     );
   }
@@ -459,9 +560,11 @@ async function setPhases(layout: Layout, file: FileHandle) {
   );
   const stop = new AbortController();
   try {
-    for await (const f of stretch(layout, file, 0, stop.signal)) {
+    const from = layout.ts?.first ?? layout.points[0][1];
+    for await (const f of stretch(layout, file, from, stop.signal)) {
       const t = open.get(f.track);
       if (t) {
+        t.part.quiet ??= f.data.toString("base64");
         if (!t.off.length) t.first = f.time;
         const off = f.time - t.first - t.off.length * t.part.frame;
         if (Math.abs(off) < 2e6) t.off.push(off);
@@ -477,27 +580,32 @@ async function setPhases(layout: Layout, file: FileHandle) {
   }
 }
 /** Looks into a file once. What it finds is kept by content. */
-async function prepare(opened: NonNullable<Opened>) {
+async function prepare(opened: NonNullable<Opened>, ahead = false) {
   const { hash, path, file, facts } = opened;
   const known = one(
     "SELECT info,layout FROM streams WHERE hash=? AND version=?",
     ...[hash, version],
   );
   if (!known) {
-    let busy = shared.preparing.get(hash);
-    if (!busy) {
-      busy = (async () => {
-        const { info, layout } = await examine(path, file, facts);
-        run(
-          "INSERT OR REPLACE INTO streams VALUES(?,?,?,?)",
-          ...[hash, version, JSON.stringify(info)],
-          layout ? JSON.stringify(layout) : null,
-        );
-      })().finally(() => shared.preparing.delete(hash));
-      shared.preparing.set(hash, busy);
+    let job = shared.preparing.get(hash);
+    if (!job) {
+      const made = { done: Promise.resolve(), urgent: !ahead };
+      made.done = pace
+        .run(slowly(made), async () => {
+          const { info, layout } = await examine(path, file, facts);
+          run(
+            "INSERT OR REPLACE INTO streams VALUES(?,?,?,?)",
+            ...[hash, version, JSON.stringify(info)],
+            layout ? JSON.stringify(layout) : null,
+          );
+        })
+        .finally(() => shared.preparing.delete(hash));
+      shared.preparing.set(hash, (job = made));
     }
+    // Someone is waiting for it now.
+    if (!ahead) job.urgent = true;
     try {
-      await busy;
+      await job.done;
     } catch (e) {
       if (e instanceof Problem) throw e;
       throw new Problem(unplugged(e) ? gone : "This file can't be read.");
@@ -510,13 +618,24 @@ async function prepare(opened: NonNullable<Opened>) {
     layout: row.layout ? (JSON.parse(row.layout) as Layout) : undefined,
   };
 }
+/** Waits while something plays, and reads at a walking pace. */
+const slowly = (job: { urgent: boolean }) => async (bytes: number) => {
+  const until = Date.now() + (bytes / limits.ahead) * 1000;
+  while (
+    !job.urgent &&
+    (Date.now() < until || Date.now() - shared.served < 60000)
+  )
+    await new Promise((go) =>
+      setTimeout(go, Math.min(500, Math.max(1, until - Date.now()))),
+    );
+};
 type Opened = Awaited<ReturnType<typeof openVersion>>;
 /** What the browser needs to choose how to play a version. */
-export async function streams(id: number): Promise<Streams> {
+export async function streams(id: number, ahead = false): Promise<Streams> {
   const opened = await openVersion(id);
   need(opened, "Unknown version.");
   try {
-    return browserInfo((await prepare(opened)).info);
+    return browserInfo((await prepare(opened, ahead)).info);
   } finally {
     await opened.file.close();
   }
@@ -547,9 +666,7 @@ export function prepareLibrary() {
           version,
         ).find((r) => !shared.failed.has(r.hash));
         if (!row) return;
-        while (Date.now() - shared.served < 60000)
-          await new Promise((go) => setTimeout(go, 10000).unref());
-        await streams(row.id).catch(() => shared.failed.add(row.hash));
+        await streams(row.id, true).catch(() => shared.failed.add(row.hash));
       }
     } catch {
       // It is done when someone presses Play instead.
@@ -570,54 +687,66 @@ class Output extends Source {
     return done ? null : (value as Buffer);
   }
 }
-/** The frames around one segment, in file order. */
+/** The frames from a position on, in file order. */
 async function* stretch(
   layout: Layout,
   file: FileHandle,
-  n: number,
+  from: number,
   signal: AbortSignal,
 ): AsyncGenerator<Frame> {
-  const tracks = [...layout.parts, ...layout.texts].map((p) => p.track),
-    from = layout.points[n][1];
-  if (layout.kind === "mkv") {
-    const src = new FileSource(file, from, 1 << 20, signal);
+  const { ts, parts, base = 0 } = layout;
+  if (!ts) {
+    const src = new FileSource(file, from, 1 << 20, signal),
+      tracks = parts.map((p) => p.track);
     return yield* frames(src, tracks, layout.timescale);
   }
   // Transport stream: ffmpeg gets only this stretch, never the file itself.
+  const passed = parts.filter((p) => p.adts === undefined);
   const child = spawn(
     "ffmpeg",
     [
       ...["-v", "error", "-protocol_whitelist", "pipe", "-copyts"],
       ...["-f", "mpegts", "-i", "pipe:0"],
-      ...layout.parts.flatMap((p) => ["-map", "0:" + p.id]),
+      ...passed.flatMap((p) => ["-map", "0:" + p.id]),
       ...["-c", "copy", "-f", "matroska", "-cluster_time_limit", "500"],
       ...["-flush_packets", "1", "pipe:1"],
     ],
     { stdio: ["pipe", "pipe", "ignore"] },
   );
-  const over = new Promise<void>((done) => {
-    child.once("exit", () => done());
-    child.once("error", () => done());
+  const over = new Promise<boolean>((done) => {
+    child.once("exit", (code) => done(code === 0));
+    child.once("error", () => done(false));
   });
   const kill = () => child.kill("SIGKILL");
   signal.addEventListener("abort", kill, { once: true });
   if (child.pid) shared.processes.add(child.pid);
   let problem: unknown;
-  const lead = layout.tables!;
+  const beside: Frame[] = [];
+  const aac = parts
+    .filter((p) => p.adts !== undefined)
+    .map(
+      (p) =>
+        new Aac(p.adts!, p.track.number, p.frame, (clock) =>
+          clockTime(since(clock, ts.start) + base),
+        ),
+    );
+  // Sound can come a little before the picture it belongs to. Packets are 188
+  // or 192 bytes, and this is a whole number of both.
+  const piece = 9024 * 50;
   async function* bytes() {
-    yield Buffer.from(lead, "base64");
-    // Sound can come a little before the picture it belongs to. Packets are
-    // 188 or 192 bytes, and this is a whole number of both.
+    yield Buffer.from(ts!.tables, "base64");
     const src = new FileSource(
       file,
-      Math.max(layout.points[0][1], from - 9024 * 100),
-      9024 * 100,
+      Math.max(ts!.first, from - piece * 2),
+      piece,
       signal,
     );
     try {
       while (await src.has(1)) {
-        const part = (await src.take(9024 * 100)) ?? (await rest(src));
-        yield part;
+        const left = (await src.peek(piece)).length;
+        const part = (await src.take(Math.min(left, piece)))!;
+        for (const a of aac) beside.push(...a.push(part, ts!.unit));
+        yield base === ts!.start ? part : unwrapped(part, ts!, base);
       }
     } catch (e) {
       problem = e;
@@ -628,16 +757,21 @@ async function* stretch(
     Readable.from(bytes(), { highWaterMark: 1 }),
     child.stdin,
   ).catch(() => {});
-  const wrap = (2 ** 33 / 90000) * second;
   try {
     const src = new Output(child.stdout[Symbol.asyncIterator]());
-    for await (const f of frames(src, tracks, layout.timescale)) {
-      const off = f.time - layout.origin;
-      if (off < -wrap / 2) f.time += wrap;
+    for await (const f of frames(
+      ...([src, passed.map((p) => p.track), layout.timescale] as const),
+    )) {
+      yield* beside.splice(0);
       yield f;
     }
+    await feed;
+    yield* beside.splice(0);
+    // What ffmpeg left half done must not pass for the end of the film.
+    const whole = await over;
     if (problem) throw problem;
     signal.throwIfAborted();
+    if (!whole) throw Error("ffmpeg stopped early.");
   } finally {
     signal.removeEventListener("abort", kill);
     kill();
@@ -648,96 +782,150 @@ async function* stretch(
     if (child.pid) shared.processes.delete(child.pid);
   }
 }
-async function rest(src: Source) {
-  const parts: Buffer[] = [];
-  for (let size = 1 << 19; size >= 1; size /= 2)
-    for (let b; (b = await src.take(size));) parts.push(b);
-  return Buffer.concat(parts);
+/** Writes in pieces, so that no more than one is in memory. */
+class Spool {
+  size = 0;
+  private parts: Buffer[] = [];
+  private held = 0;
+  constructor(private file: FileHandle) {}
+  async add(data: Buffer) {
+    this.parts.push(data);
+    this.held += data.length;
+    this.size += data.length;
+    if (this.held >= 1 << 20) await this.flush();
+  }
+  async flush() {
+    const data = Buffer.concat(this.parts);
+    this.parts = [];
+    this.held = 0;
+    if (data.length) await onDisk(this.file.appendFile(data));
+  }
 }
-type Made = Map<string, Buffer[] | string>;
+/** Trouble with our own folder is not trouble with the film's drive. */
+async function onDisk<T>(work: Promise<T>) {
+  try {
+    return await work;
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === "ENOSPC")
+      throw new Problem("Marrvelous is out of space.");
+    throw Error("Could not keep a segment.", { cause: e });
+  }
+}
+/**
+ * Writes the tracks of one segment to a folder, each as a head and a body, and
+ * returns their size. Damage in the file costs frames, not the segment.
+ */
 export async function makeSegment(
   layout: Layout,
   file: FileHandle,
+  hash: string,
   n: number,
+  dir: string,
   signal: AbortSignal,
-): Promise<Made> {
+) {
   const { points, parts, origin } = layout,
-    start = points[n][0],
-    last = n === points.length - 1,
-    until = last ? Infinity : points[n + 1][0],
-    near = 2e6;
-  const [picture, ...sounds] = parts;
-  const shots: Frame[] = [],
+    last = n === points.length - 1;
+  const [start, from] = await startOf(layout, file, hash, n, signal);
+  const [until] = last
+    ? [Infinity]
+    : await startOf(layout, file, hash, n + 1, signal);
+  const [picture, ...sounds] = parts,
+    near = Math.min(2e7, picture.frame / 2);
+  type Shot = Pick<Frame, "time" | "key"> & { size: number };
+  const shots: Shot[] = [],
     heard = new Map(sounds.map((p) => [p.track.number, [] as Frame[]])),
     first = new Map<number, number>(),
-    done = new Set<number>(),
-    lines = new Map(layout.texts.map((t) => [t.track.number, [] as Frame[]]));
+    done = new Set<number>();
   let begun = false,
     ended = false,
     after = Infinity,
-    size = 0;
-  for await (const f of stretch(layout, file, n, signal)) {
-    if (f.track === picture.track.number) {
-      if (!begun) begun = f.key && Math.abs(f.time - start) < near;
-      if (!begun || done.has(f.track)) continue;
-      if (f.key && Math.abs(f.time - until) < near) ended = true;
-      // Pictures shown before the next keyframe can come after it.
-      if (ended) {
+    memory = 0;
+  const tidied = mp4.withoutRepeats(Buffer.from(picture.header, "base64"));
+  const body = await onDisk(open(join(dir, "video.body"), "wx", 0o600));
+  try {
+    const spool = new Spool(body);
+    const shoot = async (f: Frame, time = f.time) => {
+      const data = f.key && tidied ? tidied(f.data) : f.data;
+      shots.push({ time, key: f.key, size: data.length });
+      await spool.add(data);
+      need(spool.size < largest, unreadable);
+    };
+    for await (const f of stretch(layout, file, from, signal)) {
+      if (f.track === picture.track.number) {
+        if (done.has(f.track)) continue;
+        begun ||= f.time >= start - near;
+        if (!begun) continue;
+        ended ||= f.time >= until - near;
+        if (!ended) {
+          // Without the first keyframe these are all there is before it.
+          if (f.time >= origin) await shoot(f);
+          continue;
+        }
+        // Pictures shown before the next keyframe can come after it.
         after = Math.min(after, f.time);
-        if (f.time > until + near) done.add(f.track);
-      } else if (f.time >= origin) {
-        shots.push(f);
-        size += f.data.length;
-        need(size < largest, unreadable);
-      }
-    } else if (heard.has(f.track)) {
-      if (!first.has(f.track)) first.set(f.track, f.time);
-      if (f.time >= until) done.add(f.track);
-      else if (f.time >= start) heard.get(f.track)!.push(f);
-    } else if (lines.has(f.track)) {
-      if (f.time >= start && f.time < until) lines.get(f.track)!.push(f);
-    } else if (f.time > until + 2 * second) {
-      // Far enough: sound that has not come by now is not there.
-      if (ended) break;
+        // Nothing of its own: the next keyframe stands in.
+        if (!shots.length && f.key) await shoot(f, start);
+        if (shots.length && f.time > until + near) done.add(f.track);
+      } else if (heard.has(f.track)) {
+        if (!first.has(f.track)) first.set(f.track, f.time);
+        if (f.time >= until) done.add(f.track);
+        else if (f.time >= start) {
+          memory += f.data.length;
+          need(memory < 2 ** 26, unreadable);
+          // A copy, or it would hold on to all that was read with it.
+          heard.get(f.track)!.push({ ...f, data: Buffer.from(f.data) });
+        }
+      } else if (f.time > until + 2 * second && shots.length) break;
+      if (done.size === parts.length) break;
     }
-    if (done.size === parts.length) break;
+    need(shots.length, unreadable);
+    await spool.flush();
+  } finally {
+    await body.close();
   }
-  need(shots.length && (last || ended), unreadable);
   // In some files sound runs ahead of the picture, into the stretch before.
   const late = sounds.filter((p) => {
     const gap = (first.get(p.track.number) ?? Infinity) - start;
-    return gap > 1.5 * p.frame + near && gap < 3 * second;
+    return gap > 1.5 * p.frame + 2e6 && gap < 3 * second;
   });
-  if (n && late.length && layout.kind === "mkv") {
+  if (n && late.length && !layout.ts) {
     const src = new FileSource(
-      file,
-      points[n - 1][1],
-      1 << 15,
-      signal,
-      points[n][1],
+      ...([file, points[n - 1][1], 1 << 15, signal, from] as const),
     );
     const tracks = late.map((p) => p.track),
       early = new Map(tracks.map((t) => [t.number, [] as Frame[]]));
     for await (const f of frames(src, tracks, layout.timescale))
       if (f.track && f.time >= start && f.time < until)
-        early.get(f.track)!.push(f);
+        early.get(f.track)!.push({ ...f, data: Buffer.from(f.data) });
     for (const [track, found] of early) heard.get(track)!.unshift(...found);
   }
-  const made: Made = new Map();
+  let size = 0;
+  const write = async (name: string, head: Buffer, body?: Buffer) => {
+    size += head.length + (body?.length ?? 0);
+    const options = { signal, mode: 0o600 };
+    await onDisk(writeFile(join(dir, name + ".head"), head, options));
+    if (body) await onDisk(writeFile(join(dir, name + ".body"), body, options));
+  };
   {
     const tick = (t: number) =>
       Math.round(((t - origin) / second) * picture.scale);
     // Shown in order, each picture is decoded as the one before it ends.
     const order = shots.map((f) => tick(f.time)).sort((a, b) => a - b);
-    const stop = tick(last ? layout.end : Math.min(after, until));
-    made.set(
-      "video.m4s",
-      mp4.segment(
+    // Where the first ones are lost, the next has to fill in.
+    order[0] = Math.min(order[0], tick(start));
+    const stop = Math.max(
+      tick(last ? layout.end : Math.min(after, until)),
+      order[order.length - 1] + 1,
+    );
+    size += shots.reduce((sum, f) => sum + f.size, 0);
+    await write(
+      "video",
+      mp4.segmentHead(
         n + 1,
         order[0],
         shots.map((f, i) => ({
-          data: f.data,
-          length: Math.max(0, (order[i + 1] ?? stop) - order[i]),
+          size: f.size,
+          length: (order[i + 1] ?? stop) - order[i],
           key: f.key,
           offset: tick(f.time) - order[i],
         })),
@@ -745,41 +933,73 @@ export async function makeSegment(
     );
   }
   for (const p of sounds) {
-    const found = joined(heard.get(p.track.number)!, p);
-    const units = Math.round((p.frame / second) * p.scale);
-    const ticks = found.map((f) => {
-      const step = p.frame && Math.round((f.time - p.phase) / p.frame),
-        even = p.phase + step * p.frame;
-      const time = p.frame && Math.abs(even - f.time) < 1.1e6 ? even : f.time;
-      return Math.max(0, Math.round(((time - origin) / second) * p.scale));
-    });
-    made.set(
-      p.name + ".m4s",
-      mp4.segment(
+    const { at, data } = filled(
+      joined(heard.get(p.track.number)!, p),
+      ...([p, origin, start, last ? layout.end : until, last] as const),
+    );
+    await write(
+      p.name,
+      mp4.segmentHead(
         n + 1,
-        ticks[0] ?? Math.round(((start - origin) / second) * p.scale),
-        found.map((f, i) => ({
-          data: f.data,
-          length: Math.max(
-            0,
-            (ticks[i + 1] ?? ticks[i] + (units || ticks[i] - ticks[i - 1])) -
-              ticks[i],
-          ),
+        at[0],
+        data.map((d, i) => ({
+          size: d.length,
+          length: Math.max(0, at[i + 1] - at[i]),
           ...{ key: true, offset: 0 },
         })),
       ),
+      Buffer.concat(data),
     );
   }
-  for (const t of layout.texts)
-    made.set(
-      t.name + ".vtt",
-      "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n" +
-        lines
-          .get(t.track.number)!
-          .map((f) => cue(f, origin, t.ass))
-          .join(""),
-    );
-  return made;
+  return size;
+}
+/**
+ * The sound of one segment and when each frame starts, with one more time for
+ * the end. Silence goes where there is none, so that no segment is empty.
+ */
+function filled(
+  found: Frame[],
+  p: Part,
+  origin: number,
+  start: number,
+  until: number,
+  last: boolean,
+) {
+  const tick = (t: number) =>
+    Math.max(0, Math.round(((t - origin) / second) * p.scale));
+  const units = Math.round((p.frame / second) * p.scale),
+    quiet = Buffer.from(p.quiet ?? "", "base64");
+  // Times in whole milliseconds are put back in step.
+  const even = (t: number) => {
+    const step = p.frame && Math.round((t - p.phase) / p.frame),
+      near = p.phase + step * p.frame;
+    return p.frame && Math.abs(near - t) < 1.1e6 ? near : t;
+  };
+  const at: number[] = [],
+    data: Buffer[] = [];
+  let next = tick(start);
+  const fill = (to: number, slack = 1.5) => {
+    // A few missing frames at the end are how most films end.
+    if (!p.silent || !units || to - next < units * slack) return;
+    for (; to - next >= units * 1.5; next += units) {
+      at.push(next);
+      data.push(quiet);
+    }
+  };
+  for (const f of found) {
+    const time = tick(even(f.time));
+    fill(time);
+    at.push(time);
+    data.push(f.data);
+    next = time + units;
+  }
+  fill(tick(until), last ? 3 : 1.5);
+  if (!data.length) {
+    at.push(next);
+    data.push(quiet);
+    next = Math.max(next + 1, tick(until));
+  } else if (!units) next = at[at.length - 1] + 1;
+  return { at: [...at, Math.max(next, at[at.length - 1])], data };
 }
 /** E-AC-3 above 5.1 can come in two pieces that belong in one frame. */
 function joined(found: Frame[], p: Part) {
@@ -832,10 +1052,73 @@ export function cue(
     : "";
 }
 
+/** Lines last a few seconds. None is looked for from further back. */
+const longestLine = 30 * second;
+/** The lines that start within a segment, read without the picture. */
+function linesOf(
+  opened: NonNullable<Opened>,
+  layout: Layout,
+  n: number,
+): Promise<Frame[]> {
+  const key = opened.hash + "-" + n;
+  let found = shared.lines.get(key);
+  if (!found) {
+    found = (async () => {
+      const own = await open(opened.path, "r"),
+        kept: Frame[] = [];
+      try {
+        const src = new FileSource(
+          ...([own, layout.points[n][1], 1 << 14] as const),
+          AbortSignal.timeout(limits.wait),
+          layout.points[n + 1]?.[1] ?? layout.size,
+        );
+        const tracks = layout.texts.map((t) => t.track);
+        let held = 0;
+        for await (const f of frames(src, tracks, layout.timescale)) {
+          if (!f.track || f.data.length > 1 << 16) continue;
+          if ((held += f.data.length + 100) > 1 << 21) break;
+          kept.push({ ...f, data: Buffer.from(f.data) });
+        }
+      } finally {
+        await own.close();
+      }
+      return kept;
+    })();
+    found.catch(() => shared.lines.delete(key));
+    shared.lines.set(key, found);
+    trim(shared.lines, 200);
+  }
+  return found;
+}
+/** What is on screen during a segment, also if it came up before. */
+async function textSegment(
+  opened: NonNullable<Opened>,
+  layout: Layout,
+  text: Text,
+  n: number,
+) {
+  const { points, origin } = layout,
+    start = points[n][0],
+    until = points[n + 1]?.[0] ?? Infinity;
+  let out = "";
+  let m = n;
+  while (m > 0 && points[m][0] > start - longestLine) m--;
+  for (; m <= n; m++)
+    for (const f of await linesOf(opened, layout, m))
+      if (
+        f.track === text.track.number &&
+        f.time < until &&
+        f.time + f.span > start
+      )
+        out += cue(f, origin, text.ass);
+  return "WEBVTT\nX-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000\n\n" + out;
+}
+
 /* Kept segments */
 async function drop(name: string) {
+  const dir = shared.kept.get(name)?.dir;
   shared.kept.delete(name);
-  await rm(join(folder, name), { recursive: true, force: true });
+  if (dir) await rm(dir, { recursive: true, force: true });
 }
 export async function tidy(now = Date.now()) {
   let size = [...shared.kept.values()].reduce((n, k) => n + k.size, 0);
@@ -868,33 +1151,37 @@ async function segmentFile(
     const kept = shared.kept.get(unit);
     if (kept) {
       kept.used = Date.now();
-      const file = await open(join(folder, unit, name), "r").catch(() => null);
-      if (file) return file;
-      await drop(unit);
+      try {
+        const head = await readFile(join(kept.dir, name + ".head")),
+          file = await open(join(kept.dir, name + ".body"), "r");
+        return { head, file, size: head.length + (await file.stat()).size };
+      } catch {
+        if (shared.kept.get(unit) === kept) await drop(unit);
+      }
     }
     let job = shared.jobs.get(unit);
     if (!job) {
       const stop = new AbortController(),
         both = AbortSignal.any([stop.signal, AbortSignal.timeout(limits.wait)]);
       const done = turn(viewer, both, async () => {
-        // Its own handle: whoever asked first may leave before it is done.
-        const own = await open(opened.path, "r");
+        // Its own handle: whoever asked first may leave before it is done. And
+        // its own folder: one that was given up may still be clearing its own.
+        const own = await open(opened.path, "r"),
+          dir = join(folder, unit + "-" + randomUUID());
         try {
-          const made = await makeSegment(layout, own, n, both);
-          const size = [...made.values()]
-            .flat()
-            .reduce((sum, b) => sum + b.length, 0);
-          await mkdir(join(folder, unit), { recursive: true, mode: 0o700 });
-          for (const [file, data] of made)
-            await writeFile(join(folder, unit, file), data, { signal: both });
-          shared.kept.set(unit, { size, used: Date.now() });
-          await tidy();
+          await onDisk(mkdir(dir, { recursive: true, mode: 0o700 }));
+          const size = await makeSegment(
+            ...([layout, own, opened.hash, n, dir, both] as const),
+          );
+          both.throwIfAborted();
+          shared.kept.set(unit, { dir, size, used: Date.now() });
         } catch (e) {
-          await rm(join(folder, unit), { recursive: true, force: true });
+          await rm(dir, { recursive: true, force: true });
           throw e;
         } finally {
           await own.close();
         }
+        await tidy();
       }).finally(() => {
         if (shared.jobs.get(unit) === made) shared.jobs.delete(unit);
       });
@@ -985,12 +1272,14 @@ export function mainPlaylist(info: Info, layout: Layout, wanted: number[]) {
         `URI="text-${t.id}.m3u8"`,
     ),
   );
-  let peak = 0;
-  layout.points.forEach(([time, pos], i) => {
-    const [until, stop] = layout.points[i + 1] ?? [layout.end, layout.size];
-    peak = Math.max(peak, ((stop - pos) * 8) / ((until - time) / second));
-  });
   const average = (layout.size * 8) / ((layout.end - layout.origin) / second);
+  // Not known for a transport stream, so taken high.
+  let peak = layout.ts ? average * 2 : 0;
+  if (!layout.ts)
+    layout.points.forEach(([time, pos], i) => {
+      const [until, stop] = layout.points[i + 1] ?? [layout.end, layout.size];
+      peak = Math.max(peak, ((stop - pos) * 8) / ((until - time) / second));
+    });
   const codecs = [
     info.video.codecs,
     ...new Set(audio.map((a) => a.codecs)),
@@ -1014,10 +1303,14 @@ export function trackPlaylist(layout: Layout, name: string) {
     ([time], i) => ((points[i + 1]?.[0] ?? end) - time) / second,
   );
   const text = name.startsWith("text");
+  // Cuts in a transport stream are at the keyframe before the time listed.
+  const spare =
+    layout.ts && layout.ts.step % layout.ts.gap ? layout.ts.gap / 90000 : 0;
   return [
     "#EXTM3U",
     "#EXT-X-VERSION:7",
-    "#EXT-X-TARGETDURATION:" + Math.max(1, Math.round(Math.max(...lengths))),
+    "#EXT-X-TARGETDURATION:" +
+      Math.max(1, Math.round(Math.max(...lengths) + spare)),
     "#EXT-X-PLAYLIST-TYPE:VOD",
     "#EXT-X-INDEPENDENT-SEGMENTS",
     ...(text ? [] : [`#EXT-X-MAP:URI="${name}.mp4"`]),
@@ -1030,6 +1323,8 @@ export function trackPlaylist(layout: Layout, name: string) {
   ].join("\n");
 }
 
+/** A finished segment. Whoever takes it closes the file. */
+export type Piece = { head: Buffer; file: FileHandle; size: number };
 /** Everything under /api/stream/<version>/. Nothing for an unknown name. */
 export async function serve(
   id: number,
@@ -1037,7 +1332,7 @@ export async function serve(
   wanted: string | null,
   viewer: string,
   signal: AbortSignal,
-): Promise<{ type: string; body: string | Buffer | FileHandle } | undefined> {
+): Promise<{ type: string; body: string | Buffer | Piece } | undefined> {
   const asked =
     /^(?:main|(video|audio-\d+|text-\d+)(?:-(\d{1,6}))?)\.(m3u8|mp4|m4s|vtt)$/.exec(
       name,
@@ -1046,7 +1341,7 @@ export async function serve(
   const [, track, piece, ending] = asked;
   const opened = await openVersion(id);
   if (!opened) return;
-  shared.served = Date.now();
+  watching();
   try {
     const { info, layout } = await prepare(opened);
     need(layout, "This device can't open this file.");
@@ -1075,15 +1370,15 @@ export async function serve(
     }
     const n = Number(piece);
     if (ending !== (text ? "vtt" : "m4s") || n >= layout.points.length) return;
+    if (text)
+      return {
+        type: "text/vtt",
+        body: await textSegment(opened, layout, text, n),
+      };
     return {
-      type: text
-        ? "text/vtt"
-        : track === "video"
-          ? "video/iso.segment"
-          : "audio/mp4",
+      type: track === "video" ? "video/iso.segment" : "audio/mp4",
       body: await segmentFile(
-        ...([opened, layout, n, `${track}.${ending}`] as const),
-        ...([viewer, signal] as const),
+        ...([opened, layout, n, track, viewer, signal] as const),
       ),
     };
   } catch (e) {

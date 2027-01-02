@@ -1,6 +1,7 @@
 import { context } from "../../../lib/auth";
 import { one, state } from "../../../lib/core/db";
 import { safe } from "../../../lib/core/media";
+import { watching } from "../../../lib/core/stream";
 import { open } from "node:fs/promises";
 import { Readable } from "node:stream";
 import { extname } from "node:path";
@@ -22,6 +23,7 @@ export async function GET(req: Request) {
   const row = q.has("caption")
     ? one("SELECT path FROM captions WHERE id=?", Number(q.get("caption")))
     : one("SELECT path FROM locations WHERE rowid=?", Number(q.get("id")));
+  if (q.has("id")) watching();
   try {
     const file =
       art && /^[a-f0-9-]{36}\.webp$/.test(art)

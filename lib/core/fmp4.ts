@@ -37,9 +37,65 @@ export function header(mp4: Buffer) {
     );
   const type = find(mp4, "ftyp"),
     movie = find(mp4, "moov");
-  return type && movie && sampleEntry(mp4)
-    ? Buffer.concat([box("ftyp", type), keep(movie, "moov")])
-    : undefined;
+  if (!type || !movie || !sampleEntry(mp4)) return;
+  const made = Buffer.concat([box("ftyp", type), keep(movie, "moov")]);
+  // hvc1 says that every parameter set is here and none between the frames.
+  for (const { at, type } of parameterArrays(made))
+    if (type >= 32 && type <= 34) made[at] |= 0x80;
+  return made;
+}
+const hevcConfig = (mp4: Buffer) => {
+  for (const x of boxes(sampleEntry(mp4)?.data ?? Buffer.alloc(0), 78))
+    if (x.name === "hvcC") return x.data;
+};
+function* parameterArrays(mp4: Buffer) {
+  const c = hevcConfig(mp4);
+  if (!c) return;
+  const base = c.byteOffset - mp4.byteOffset;
+  let i = 23;
+  for (let left = c[22]; left > 0 && i + 3 <= c.length; left--) {
+    const at = base + i,
+      type = c[i] & 63,
+      units: Buffer[] = [];
+    let count = c.readUInt16BE(i + 1);
+    for (i += 3; count > 0 && i + 2 <= c.length; count--) {
+      const size = c.readUInt16BE(i);
+      units.push(c.subarray(i + 2, i + 2 + size));
+      i += 2 + size;
+    }
+    yield { at, type, units };
+  }
+}
+/**
+ * Takes out of a keyframe the parameter sets that the header already has, as
+ * hvc1 asks. Any that differ stay. Nothing for other codecs.
+ */
+export function withoutRepeats(mp4: Buffer) {
+  const c = hevcConfig(mp4);
+  if (!c) return;
+  const width = (c[21] & 3) + 1,
+    known = new Set(
+      [...parameterArrays(mp4)].flatMap((a) =>
+        a.units.map((u) => u.toString("latin1")),
+      ),
+    );
+  return (data: Buffer) => {
+    const keep: Buffer[] = [];
+    for (let at = 0; at < data.length;) {
+      const size = at + width <= data.length ? data.readUIntBE(at, width) : -1,
+        end = at + width + size;
+      if (size < 0 || end > data.length) return data; // Damaged.
+      const type = (data[at + width] >> 1) & 63;
+      if (
+        type < 32 ||
+        type > 34 ||
+        !known.has(data.toString("latin1", at + width, end))
+      )
+        keep.push(data.subarray(at, end));
+      at = end;
+    }
+    return keep.length ? Buffer.concat(keep) : data;
+  };
 }
 export function timescale(mp4: Buffer) {
   const b = find(mp4, "moov", "trak", "mdia", "mdhd")!;
@@ -125,21 +181,21 @@ export function codecString(mp4: Buffer): string | null {
   );
 }
 export type Sample = {
-  data: Buffer;
+  size: number;
   length: number;
   key: boolean;
   /** When to show it, against when to decode it. */
   offset: number;
 };
-/** One segment of one track, starting at the given time. */
-export function segment(number: number, start: number, samples: Sample[]) {
-  const size = samples.reduce((n, s) => n + s.data.length, 0);
+/** What goes before the samples' bytes in one segment of one track. */
+export function segmentHead(number: number, start: number, samples: Sample[]) {
+  const size = samples.reduce((n, s) => n + s.size, 0);
   const run = Buffer.alloc(12 + samples.length * 16);
   run.writeUInt32BE(0x01000f01);
   run.writeUInt32BE(samples.length, 4);
   samples.forEach((s, i) => {
     run.writeUInt32BE(s.length, 12 + i * 16);
-    run.writeUInt32BE(s.data.length, 16 + i * 16);
+    run.writeUInt32BE(s.size, 16 + i * 16);
     run.writeUInt32BE(s.key ? 0x02000000 : 0x01010000, 20 + i * 16);
     run.writeInt32BE(s.offset, 24 + i * 16);
   });
@@ -159,10 +215,9 @@ export function segment(number: number, start: number, samples: Sample[]) {
   const data = Buffer.alloc(8);
   data.writeUInt32BE(size + 8);
   data.write("mdat", 4, "latin1");
-  return [
+  return Buffer.concat([
     box("styp", Buffer.from("msdh\0\0\0\0msdhcmfs", "latin1")),
     fragment(),
     data,
-    ...samples.map((s) => s.data),
-  ];
+  ]);
 }
