@@ -65,7 +65,10 @@ const descriptions: Record<string, string> = {
     "Search the local library: shows and movies by name, episodes by their own title.",
   progress:
     "Save progress in seconds for a title. Within the last 5% it counts as watched.",
-  list_profiles: "List viewers and administrators.",
+  list_profiles:
+    "List viewers and administrators with the languages they know. Without any, their browser's languages count.",
+  set_languages:
+    "Set the languages a viewer knows, best first, as ISO 639-1 codes, and whether films in other languages are better with subtitles (subs) or dubbed (dubs).",
   play: "Send a play or pause request to a signed-in viewer.",
   list_folders:
     "List subfolders relative to the mounted data root. Start with an empty string.",

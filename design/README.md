@@ -154,8 +154,16 @@ Use SHA-256 to identify byte-identical copies and reuse analysis. Read container
 
 Use responsive layouts for desktop and mobile browsers, following PCP and the shared `@kaperkunde` components. Play the file directly where the device can open it. Otherwise copy the same streams into HLS as it plays, without asking or saying so. Never transcode. If the usual sound track can't play, use another in the same language. Filter out incompatible versions before presenting choices.
 
+Sound and subtitles just work, per profile, for every title. Settings asks two things: **Languages you know**, which starts with the browser's, and **Which is better?** Subs (default) or Dubs. Everyone has Settings; viewers see only these two.
+
+- In a language you know: the original sound, no subtitles.
+- In another language, with Subs: the original sound with subtitles you can read, otherwise sound you know, otherwise the original alone. With Dubs: sound you know first, then the same.
+- Forced subtitles, for the parts in another language, show by themselves only in a language you know, and never beside others.
+- The original language comes from TMDB at import or refresh. Without one, the file's own first sound is used.
+- At most one subtitle track is on. The player's menu changes the sound or subtitles of this film only, not the profile.
+
 - **One playable version** — Play immediately.
-- **Several** — Show the choices with the highest playable quality selected. Start that version after a couple of seconds unless the viewer interacts. Language preferences do not affect ranking in V1.
+- **Several** — Show the choices with the highest playable quality selected. Start that version after a couple of seconds unless the viewer interacts. Languages do not affect which version is chosen.
 - **None** — Name the reason: “This device can't play DTS sound.”
 - **Drive missing** — “Can't find this file. Check that its drive is connected.”
 

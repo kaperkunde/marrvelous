@@ -57,7 +57,7 @@ Tests generate disposable video and simulate TMDB. The [deployment notes](docs/d
 - Segments stay in `/state/segments`, up to 512 MB, and go after ten idle minutes. The first play of a file reads its index, and on a `.m2ts` or `.ts` file, which has none, about a twentieth of it. Marrvelous does this ahead when it can.
 - SubRip and ASS subtitles inside an MKV appear as plain text when it is repackaged this way. Image subtitles (PGS) and subtitles in MPEG-TS files are left out. Dolby Vision from discs (profile 7) plays as HDR10.
 - Media inspection uses SHA-256 and ffprobe. No conversion, upscaling detection, continuous folder monitoring or acquisition.
-- Browser support determines available codecs and embedded track controls. External WebVTT tracks named like `Film.en.vtt` stay at the original location. Moving a video does not move its sidecars.
+- Browser support determines available codecs. Only Safari can show subtitles that are inside a video, or switch the sound of an MP4. Other browsers show subtitle files beside it, and switch the sound of an MKV or MPEG-TS file where they play HLS. Subtitles that are part of the picture can't be turned off. External WebVTT tracks named like `Film.en.vtt` stay at the original location. Moving a video does not move its sidecars.
 - Naming follows the Movies and TV Shows layout with a subset of the TRaSH file tags. Some releases, specials and multi-episode files need manual review.
 - Scans use SQLite jobs. A failed or interrupted file operation can leave both paths present. Review the filesystem before retrying. Do not run competing organizers on the same files.
 - Each device selects a profile. A remote playback command goes to the first polling browser for that profile. Browser autoplay rules still apply.

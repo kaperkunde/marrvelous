@@ -16,6 +16,7 @@ import {
   type Key,
   type MkvTrack,
 } from "./matroska";
+import { language, labels, type Text as Words } from "./languages";
 import { safe } from "./media";
 import { indexTs } from "./mpegts";
 import type { Sound, Streams } from "./playable";
@@ -516,20 +517,31 @@ export async function streams(id: number): Promise<Streams> {
   const opened = await openVersion(id);
   need(opened, "Unknown version.");
   try {
-    return browserInfo((await prepare(opened)).info);
+    return browserInfo((await prepare(opened)).info, opened.facts);
   } finally {
     await opened.file.close();
   }
 }
-const browserInfo = ({ rewrap, video, audio }: Info): Streams => ({
-  ...{ rewrap, video, audio },
+const browserInfo = (info: Info, facts: Row): Streams => ({
+  ...{ rewrap: info.rewrap, video: info.video, audio: info.audio },
+  text: info.rewrap ? info.text : inside(facts),
 });
+/** Subtitles that a device may show by itself when it plays an MP4 directly. */
+const inside = (facts: Row): Words[] =>
+  ((facts.tracks ?? []) as Row[]).flatMap((t, id) =>
+    ["mov_text", "webvtt"].includes(t.codec)
+      ? [{ id, language: t.language, title: t.title, forced: t.forced }]
+      : [],
+  );
 /** The same for every file looked into so far, by content. */
 export const known = () =>
   new Map(
-    all("SELECT hash,info FROM streams WHERE version=?", version).map((r) => [
+    all(
+      "SELECT hash,info,facts FROM streams JOIN assets USING(hash) WHERE version=?",
+      version,
+    ).map((r) => [
       String(r.hash),
-      browserInfo(JSON.parse(r.info)),
+      browserInfo(JSON.parse(r.info), JSON.parse(r.facts)),
     ]),
   );
 /**
@@ -930,35 +942,6 @@ async function wait(job: Job, unit: string, signal: AbortSignal) {
 }
 
 /* Playlists */
-const codes: Record<string, string> = {
-  ...{ alb: "sq", arm: "hy", baq: "eu", bur: "my", chi: "zh", cze: "cs" },
-  ...{ dut: "nl", fre: "fr", geo: "ka", ger: "de", gre: "el", ice: "is" },
-  ...{ mac: "mk", mao: "mi", may: "ms", per: "fa", rum: "ro", slo: "sk" },
-  ...{ tib: "bo", wel: "cy" },
-};
-function language(code: string) {
-  try {
-    return codes[code] ?? Intl.getCanonicalLocales(code)[0] ?? "und";
-  } catch {
-    return "und";
-  }
-}
-function labels(list: { language: string; title: string }[]) {
-  const names = new Intl.DisplayNames(["en"], { type: "language" }),
-    used = new Set<string>();
-  return list.map((t) => {
-    const code = language(t.language);
-    const spoken = code === "und" ? "" : (names.of(code) ?? code),
-      title = t.title.replace(/["\r\n]/g, "").trim();
-    const base =
-      [spoken, title !== spoken && title].filter(Boolean).join(" · ") ||
-      "Unknown";
-    let name = base;
-    for (let i = 2; used.has(name); i++) name = base + " " + i;
-    used.add(name);
-    return name;
-  });
-}
 export function mainPlaylist(info: Info, layout: Layout, wanted: number[]) {
   const audio = wanted.map((id) => info.audio.find((a) => a.id === id)!);
   const lines = ["#EXTM3U", "#EXT-X-VERSION:7", "#EXT-X-INDEPENDENT-SEGMENTS"];
@@ -978,7 +961,8 @@ export function mainPlaylist(info: Info, layout: Layout, wanted: number[]) {
     lines.push(
       "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=" +
         `"text",NAME="${written[i]}",LANGUAGE="${language(t.language)}",` +
-        `DEFAULT=NO,AUTOSELECT=YES,FORCED=${t.forced ? "YES" : "NO"},` +
+        // The player turns on the one that fits, so none may start by itself.
+        `DEFAULT=NO,AUTOSELECT=NO,FORCED=${t.forced ? "YES" : "NO"},` +
         (t.sdh
           ? 'CHARACTERISTICS="public.accessibility.transcribes-spoken-dialog,public.accessibility.describes-music-and-sound",'
           : "") +

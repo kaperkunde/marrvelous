@@ -46,6 +46,7 @@ import {
   showId,
   shows,
 } from "./core/shows";
+import { choices as languageChoices } from "./core/languages";
 import { existsSync, statSync } from "node:fs";
 const id = z.number().int().positive(),
   text = z.string().trim().min(1).max(200),
@@ -77,6 +78,14 @@ export const tools = {
     profile: id.optional(),
   }),
   list_profiles: z.object({}),
+  set_languages: z.object({
+    speak: z
+      .array(z.enum(languageChoices as [string, ...string[]]))
+      .min(1)
+      .max(20),
+    foreign: z.enum(["subs", "dubs"]).default("subs"),
+    profile: id.optional(),
+  }),
   play: z.object({
     profile: id,
     title: id,
@@ -125,7 +134,9 @@ export const tools = {
   set_pin: z.object({ pin: z.string().regex(/^(\d{4,8})?$/) }),
 };
 export function profiles() {
-  return all("SELECT id,name,userId IS NOT NULL AS admin FROM profiles");
+  return all(
+    "SELECT id,name,userId IS NOT NULL AS admin,languages FROM profiles",
+  ).map((p): Row => ({ ...p, languages: JSON.parse(p.languages || "null") }));
 }
 export function library(profile: number, q = "") {
   const files = all(
@@ -264,6 +275,15 @@ export async function action(c: Context, name: string, raw: Row) {
       a.seconds,
       a.total,
       Date.now(),
+    );
+    return true;
+  }
+  if (name === "set_languages") {
+    const speak = [...new Set<string>(a.speak)];
+    run(
+      "UPDATE profiles SET languages=? WHERE id=?",
+      JSON.stringify({ speak, foreign: a.foreign }),
+      profile,
     );
     return true;
   }

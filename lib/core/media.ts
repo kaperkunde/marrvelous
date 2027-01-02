@@ -269,6 +269,8 @@ async function probe(path: string) {
         codec: s.codec_name,
         channels: s.channels,
         language: s.tags?.language || "und",
+        title: s.tags?.title,
+        forced: s.disposition?.forced ? true : undefined,
       })),
   };
 }

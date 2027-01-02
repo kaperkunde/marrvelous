@@ -53,6 +53,8 @@ export function db() {
     ["locations", "decider", "TEXT"],
     ["locations", "doubt", "TEXT"],
     ["locations", "suggestion", "TEXT"],
+    // The languages someone knows, and subs or dubs. Empty until they choose.
+    ["profiles", "languages", "TEXT"],
   ])
     if (
       !connection
@@ -61,6 +63,11 @@ export function db() {
         .some((c) => c.name === column)
     )
       connection.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
+  // Titles from before this was kept: TMDB's saved answer already has it.
+  connection.exec(`UPDATE titles SET metadata=json_set(metadata,'$.originalLanguage',json_extract(c.data,'$.original_language'))
+ FROM cache c WHERE json_extract(metadata,'$.originalLanguage') IS NULL
+ AND c.k='/'||json_extract(metadata,'$.kind')||'/'||json_extract(metadata,'$.remote')
+ AND json_extract(c.data,'$.original_language') IS NOT NULL`);
   connection
     .prepare("INSERT OR IGNORE INTO settings VALUES(?,?)")
     .run("secret", randomBytes(32).toString("base64"));

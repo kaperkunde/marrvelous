@@ -2,6 +2,7 @@
 import {
   useEffect,
   useLayoutEffect,
+  useMemo,
   useState,
   useRef,
   type FormEvent,
@@ -10,7 +11,20 @@ import {
 import { flushSync } from "react-dom";
 import { Button } from "@kaperkunde/ui/button";
 import { oauthRedirectFrom } from "@kaperkunde/auth/forms";
-import { hls, plan as choose, type Plan } from "../lib/core/playable";
+import {
+  arrange,
+  hls,
+  plan as choose,
+  type Arranged,
+} from "../lib/core/playable";
+import {
+  choices as languages,
+  first,
+  labels,
+  languageName,
+  usual,
+  type Languages,
+} from "../lib/core/languages";
 import { nextEpisode } from "../lib/core/shows";
 import {
   Gone,
@@ -22,6 +36,7 @@ import {
   TitleHeading,
 } from "./browse";
 import { here, onLeave, open, restore, useRoute } from "./navigation";
+import { Tracks } from "./player";
 type Item = Record<string, any>;
 async function post(path: string, body: Item) {
   const r = await fetch(path, {
@@ -103,6 +118,24 @@ function ask(type: string) {
   })().catch(() => false);
   answers.set(type, answer);
   return answer;
+}
+/** Safari lists the sound and subtitles inside a video, and can switch them. */
+const lists = () => "audioTracks" in HTMLMediaElement.prototype;
+function suited(
+  t: Item,
+  v: Item,
+  streams: Item,
+  who: Languages,
+  direct = true,
+) {
+  const beside = (v.captions ?? []).map((c: Item) => ({
+    id: "file-" + c.id,
+    language: c.lang,
+  }));
+  return arrange(
+    ...([streams as any, v.ext, ask, who, t.originalLanguage] as const),
+    ...([beside, lists(), direct] as const),
+  );
 }
 function source(v: Item) {
   if (v.plan?.mode === "direct") return "/api/file?id=" + v.id;
@@ -187,7 +220,7 @@ export default function App() {
     [version, V] = useState<Item>(),
     [choices, C] = useState<Item[]>([]),
     [count, N] = useState(0),
-    [plans, W] = useState(new Map<number, Plan>()),
+    [plans, W] = useState(new Map<number, Arranged>()),
     [reason, Y] = useState("");
   const title =
     page === "title" ? data.find((x) => x.id === route.title) : undefined;
@@ -195,6 +228,13 @@ export default function App() {
     last = useRef(0);
   const c = info?.session;
   const requested = useRef("import");
+  const saving = useRef<Promise<unknown>>(Promise.resolve());
+  const mine = info?.profiles.find((p: Item) => p.id === c?.profile)?.languages;
+  const who = useMemo<Languages>(
+    () =>
+      mine ?? usual(typeof navigator === "object" ? navigator.languages : []),
+    [JSON.stringify(mine)],
+  );
   function fail(e: any) {
     if (e.message === "Administrator required.") refresh().catch(() => {});
     E(e.message || "Something went wrong.");
@@ -215,14 +255,16 @@ export default function App() {
     open({ page: where });
     N(0);
     V(undefined);
-    if (["import", "settings"].includes(where)) imports().catch(fail);
+    if (where === "import" || (where === "settings" && c?.owner === c?.profile))
+      imports().catch(fail);
     if (where === "library") refresh().catch(fail);
   }
   /** A page opened by its address, or with the browser's buttons. */
   function arrive(admin: boolean) {
     if (!["import", "settings"].includes(here().page)) return;
     if (admin) imports().catch(fail);
-    else open({ page: "library" }, true);
+    // Everyone has languages to set.
+    else if (here().page === "import") open({ page: "library" }, true);
   }
   useEffect(() => {
     refresh()
@@ -283,16 +325,18 @@ export default function App() {
   // Worked out ahead, so that Play can act at once.
   useEffect(() => {
     let stale = false;
-    const list = data.flatMap((t) => t.versions).filter((v) => v.streams);
-    void Promise.all(
-      list.map(async (v) => [v.id, await choose(v.streams, v.ext, ask)]),
-    ).then((found) => {
-      if (!stale) W(new Map(found as [number, Plan][]));
+    const list = data.flatMap((t) =>
+      t.versions
+        .filter((v: Item) => v.streams)
+        .map(async (v: Item) => [v.id, await suited(t, v, v.streams, who)]),
+    );
+    void Promise.all(list).then((found) => {
+      if (!stale) W(new Map(found as [number, Arranged][]));
     });
     return () => {
       stale = true;
     };
-  }, [data]);
+  }, [data, who]);
   useEffect(() => {
     if (!count) return;
     const timer = setTimeout(() => {
@@ -328,7 +372,8 @@ export default function App() {
         unread.map(async (v: Item) => {
           try {
             const streams = await api("streams", { version: v.id });
-            found.set(v.id, await choose(streams, v.ext, ask));
+            v.streams = streams;
+            found.set(v.id, await suited(t, v, streams, who));
           } catch (e) {
             problem = (e as Error).message;
           }
@@ -367,14 +412,26 @@ export default function App() {
       const streams = await api("streams", { version: v.id });
       if (mine !== turn.current) return;
       if (v.plan?.mode === "direct") {
-        const plan = await choose(streams, v.ext, ask, false);
-        if (plan.mode === "rewrap") return V({ ...v, plan });
+        const plan = await suited(title!, v, streams, who, false);
+        if (plan.mode === "rewrap") return V({ ...v, streams, plan });
         if (plan.mode === "none") return stuck(plan.reason);
       }
       stuck();
     } catch (e) {
       if (mine === turn.current) stuck((e as Error).message);
     }
+  }
+  /** Other sound for this once. It plays on from the same place. */
+  async function hear(v: Item, sound: number) {
+    const at = video.current?.currentTime;
+    const direct = v.plan.mode === "direct";
+    const plan = await choose(v.streams, v.ext, ask, direct, sound, lists());
+    if (plan.mode === "none") return;
+    V((now) =>
+      now && now.id === v.id
+        ? { ...now, at, plan: { ...now.plan, ...plan } }
+        : now,
+    );
   }
   function save(v: HTMLVideoElement) {
     if (title && isFinite(v.duration) && v.duration > 0)
@@ -568,7 +625,13 @@ export default function App() {
         {toast}
       </main>
     );
-  if (version && !panel && title)
+  if (version && !panel && title) {
+    const named = (list: Item[]) => {
+      const names = labels(list as any);
+      return list.map((t, i) => ({ ...t, label: names[i] }) as any);
+    };
+    const texts: Item[] = named(version.plan?.texts ?? []),
+      audio: Item[] = version.streams?.audio ?? [];
     return (
       <main className="player">
         <video
@@ -579,7 +642,8 @@ export default function App() {
           ref={video}
           src={source(version)}
           onLoadedMetadata={(e) => {
-            if (title.seconds) e.currentTarget.currentTime = title.seconds;
+            const from = version.at ?? title.seconds;
+            if (from) e.currentTarget.currentTime = from;
           }}
           onTimeUpdate={(e) => {
             if (Date.now() - last.current > 10000) {
@@ -597,10 +661,27 @@ export default function App() {
               kind="subtitles"
               src={"/api/file?caption=" + t.id}
               srcLang={t.lang}
-              label={t.lang}
+              label={texts.find((x) => x.id === "file-" + t.id)?.label}
             />
           ))}
         </video>
+        {version.plan && (
+          <Tracks
+            key={"tracks " + version.id}
+            video={video}
+            texts={texts as any}
+            text={version.plan.text}
+            sounds={named(
+              audio.filter((a) => version.plan.sounds.includes(a.id)),
+            )}
+            sound={
+              version.plan.mode === "rewrap"
+                ? version.plan.audio[0]
+                : (version.plan.audio ?? first(audio as any)?.id)
+            }
+            reload={(sound) => void hear(version, sound).catch(fail)}
+          />
+        )}
         <button
           onClick={() => {
             if (video.current) save(video.current);
@@ -612,6 +693,7 @@ export default function App() {
         </button>
       </main>
     );
+  }
   const admin = async (where: string) => {
     if (!c.admin) {
       if (c.pin) {
@@ -691,6 +773,157 @@ export default function App() {
     K(t.kind || "movie");
     M("match");
   }
+  /** Changes apply at once. */
+  function speak(change: Partial<Languages>) {
+    const languages = { ...who, ...change };
+    I((i) => ({
+      ...i,
+      profiles: i!.profiles.map((p: Item) =>
+        p.id === c.profile ? { ...p, languages } : p,
+      ),
+    }));
+    // One after the other, so that the last tap is what is kept.
+    saving.current = saving.current
+      .then(() => api("set_languages", languages))
+      .catch((e) => {
+        fail(e);
+        return refresh();
+      })
+      .catch(() => {});
+  }
+  const administration = () => (
+    <>
+      <h2>Library</h2>
+      <button onClick={() => pick("").catch(fail)}>Choose folder</button>
+      <Form
+        key={imp.library + imp.mode}
+        submit={async (a) => {
+          await api("settings", a);
+          await imports();
+          go("import");
+        }}
+      >
+        <label>
+          Folder under /data
+          <input name="folder" defaultValue={imp.library} placeholder="Media" />
+        </label>
+        <label>
+          Importing
+          <select name="mode" defaultValue={imp.mode}>
+            <option value="move">Move files</option>
+            <option value="copy">Copy files</option>
+          </select>
+        </label>
+        <input
+          type="password"
+          name="key"
+          placeholder={imp.hasKey ? "Replace TMDB key" : "TMDB key"}
+        />
+        <button className="primary">Save</button>
+      </Form>
+      <p>
+        This product uses the TMDB API but is not endorsed or certified by TMDB.
+      </p>
+      {!!imp.ignored?.length && (
+        <>
+          <h2>Ignored folders</h2>
+          {imp.ignored.map((path: string) => (
+            <div className="line" key={path}>
+              /data/{path}
+              <button
+                onClick={() =>
+                  api("unignore_folder", { folder: path })
+                    .then(imports)
+                    .catch(fail)
+                }
+              >
+                Stop ignoring
+              </button>
+            </div>
+          ))}
+        </>
+      )}
+      {!!imp.skipped?.length && (
+        <>
+          <h2>Skipped files</h2>
+          {imp.skipped.map((f: Item) => (
+            <div className="line" key={f.id}>
+              /data/{f.path}
+              <button
+                onClick={() =>
+                  api("restore", { id: f.id }).then(imports).catch(fail)
+                }
+              >
+                Bring back
+              </button>
+            </div>
+          ))}
+        </>
+      )}
+      {!!imp.aside?.length && (
+        <>
+          <h2>Left alone</h2>
+          {imp.aside.map((f: Item) => (
+            <div className="line" key={f.id}>
+              <div className="what">
+                /data/{f.path}
+                <small>{f.status === "copy" ? "Copy" : "Extra"}</small>
+              </div>
+              {f.status === "extra" && (
+                <button
+                  onClick={() =>
+                    api("restore", { id: f.id }).then(imports).catch(fail)
+                  }
+                >
+                  Bring back
+                </button>
+              )}
+            </div>
+          ))}
+        </>
+      )}
+      <h2>Profiles</h2>
+      {info.profiles.map((p: Item) => (
+        <p key={p.id}>
+          {p.name} · {p.admin ? "Administrator" : "Viewer"}
+        </p>
+      ))}
+      <Form
+        submit={async (a) => {
+          await api("add_profile", {
+            username: a.username,
+            ...(a.email ? { email: a.email, password: a.password } : {}),
+          });
+          await refresh();
+          go("profiles");
+        }}
+      >
+        <input name="username" required placeholder="Name" />
+        <label>
+          Administrators only
+          <input name="email" placeholder="Email" type="email" />
+          <input name="password" type="password" placeholder="Password" />
+        </label>
+        <button>Add profile</button>
+      </Form>
+      <h2>Administrator PIN</h2>
+      <Form
+        submit={async (a) => {
+          await api("set_pin", a);
+          await refresh();
+          go("library");
+        }}
+      >
+        <input
+          name="pin"
+          type="password"
+          inputMode="numeric"
+          placeholder="4–8 digits or blank to remove"
+        />
+        <button>Save PIN</button>
+      </Form>
+    </>
+  );
   const canPlay = (v: Item) => plans.get(v.id)?.mode !== "none";
   const target = panel === "edit" ? title : file.match;
   return (
@@ -704,14 +937,18 @@ export default function App() {
         {c.owner === c.profile && (
           <>
             <button onClick={() => admin("import").catch(fail)}>Import</button>
-            <button
-              aria-label="Settings"
-              onClick={() => admin("settings").catch(fail)}
-            >
-              ⚙
-            </button>
           </>
         )}
+        <button
+          aria-label="Settings"
+          onClick={() =>
+            c.owner === c.profile
+              ? admin("settings").catch(fail)
+              : go("settings")
+          }
+        >
+          ⚙
+        </button>
         <button aria-label="Search" onClick={() => go("search")}>
           ⌕
         </button>
@@ -1116,140 +1353,56 @@ export default function App() {
       {page === "settings" && (
         <main>
           <h1>Settings</h1>
-          <h2>Library</h2>
-          <button onClick={() => pick("").catch(fail)}>Choose folder</button>
-          <Form
-            key={imp.library + imp.mode}
-            submit={async (a) => {
-              await api("settings", a);
-              await imports();
-              go("import");
-            }}
-          >
-            <label>
-              Folder under /data
-              <input
-                name="folder"
-                defaultValue={imp.library}
-                placeholder="Media"
-              />
-            </label>
-            <label>
-              Importing
-              <select name="mode" defaultValue={imp.mode}>
-                <option value="move">Move files</option>
-                <option value="copy">Copy files</option>
-              </select>
-            </label>
-            <input
-              type="password"
-              name="key"
-              placeholder={imp.hasKey ? "Replace TMDB key" : "TMDB key"}
-            />
-            <button className="primary">Save</button>
-          </Form>
-          <p>
-            This product uses the TMDB API but is not endorsed or certified by
-            TMDB.
-          </p>
-          {!!imp.ignored?.length && (
-            <>
-              <h2>Ignored folders</h2>
-              {imp.ignored.map((path: string) => (
-                <div className="line" key={path}>
-                  /data/{path}
-                  <button
-                    onClick={() =>
-                      api("unignore_folder", { folder: path })
-                        .then(imports)
-                        .catch(fail)
-                    }
-                  >
-                    Stop ignoring
-                  </button>
-                </div>
-              ))}
-            </>
-          )}
-          {!!imp.skipped?.length && (
-            <>
-              <h2>Skipped files</h2>
-              {imp.skipped.map((f: Item) => (
-                <div className="line" key={f.id}>
-                  /data/{f.path}
-                  <button
-                    onClick={() =>
-                      api("restore", { id: f.id }).then(imports).catch(fail)
-                    }
-                  >
-                    Bring back
-                  </button>
-                </div>
-              ))}
-            </>
-          )}
-          {!!imp.aside?.length && (
-            <>
-              <h2>Left alone</h2>
-              {imp.aside.map((f: Item) => (
-                <div className="line" key={f.id}>
-                  <div className="what">
-                    /data/{f.path}
-                    <small>{f.status === "copy" ? "Copy" : "Extra"}</small>
-                  </div>
-                  {f.status === "extra" && (
-                    <button
-                      onClick={() =>
-                        api("restore", { id: f.id }).then(imports).catch(fail)
-                      }
-                    >
-                      Bring back
-                    </button>
-                  )}
-                </div>
-              ))}
-            </>
-          )}
-          <h2>Profiles</h2>
-          {info.profiles.map((p: Item) => (
-            <p key={p.id}>
-              {p.name} · {p.admin ? "Administrator" : "Viewer"}
-            </p>
+          <h2>Languages you know</h2>
+          {who.speak.map((code) => (
+            <div className="line" key={code}>
+              {languageName(code)}
+              {who.speak.length > 1 && (
+                <button
+                  aria-label={"Remove " + languageName(code)}
+                  onClick={() =>
+                    speak({ speak: who.speak.filter((x) => x !== code) })
+                  }
+                >
+                  ×
+                </button>
+              )}
+            </div>
           ))}
-          <Form
-            submit={async (a) => {
-              await api("add_profile", {
-                username: a.username,
-                ...(a.email ? { email: a.email, password: a.password } : {}),
-              });
-              await refresh();
-              go("profiles");
-            }}
-          >
-            <input name="username" required placeholder="Name" />
-            <label>
-              Administrators only
-              <input name="email" placeholder="Email" type="email" />
-              <input name="password" type="password" placeholder="Password" />
-            </label>
-            <button>Add profile</button>
-          </Form>
-          <h2>Administrator PIN</h2>
-          <Form
-            submit={async (a) => {
-              await api("set_pin", a);
-              await refresh();
-              go("library");
-            }}
-          >
-            <input
-              name="pin"
-              type="password"
-              inputMode="numeric"
-              placeholder="4–8 digits or blank to remove"
-            />
-            <button>Save PIN</button>
-          </Form>
+          <p>
+            <select
+              aria-label="Add a language"
+              value=""
+              onChange={(e) => speak({ speak: [...who.speak, e.target.value] })}
+            >
+              <option value="" disabled>
+                Add a language
+              </option>
+              {languages
+                .filter((code) => !who.speak.includes(code))
+                .map((code) => [languageName(code), code])
+                .sort()
+                .map(([name, code]) => (
+                  <option key={code} value={code}>
+                    {name}
+                  </option>
+                ))}
+            </select>
+          </p>
+          <h2>Which is better?</h2>
+          <div className="row" role="group" aria-label="Which is better?">
+            {(["subs", "dubs"] as const).map((foreign) => (
+              <button
+                key={foreign}
+                className={who.foreign === foreign ? "chosen" : ""}
+                aria-pressed={who.foreign === foreign}
+                onClick={() => speak({ foreign })}
+              >
+                {foreign === "subs" ? "Subs" : "Dubs"}
+              </button>
+            ))}
+          </div>
+          {c.admin && administration()}
         </main>
       )}
       {show && (

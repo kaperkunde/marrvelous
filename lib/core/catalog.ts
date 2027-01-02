@@ -165,6 +165,7 @@ export async function details(m: Row, force = false) {
     year: (d.first_air_date || d.release_date || "").slice(0, 4),
     description: d.overview,
     runtime: d.runtime,
+    originalLanguage: d.original_language,
   };
   if (m.kind === "tv") {
     need(
