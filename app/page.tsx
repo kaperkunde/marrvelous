@@ -34,6 +34,33 @@ function caption(t: Item) {
     .filter(Boolean)
     .join("   ·   ");
 }
+function parent(path: string) {
+  return path.split("/").slice(0, -1).join("/");
+}
+function named(m: Item) {
+  return [
+    m.title + (m.year ? " (" + m.year + ")" : ""),
+    m.season != null ? "S" + m.season + " · E" + m.episode : null,
+  ]
+    .filter(Boolean)
+    .join("   ·   ");
+}
+/** Unsure episodes of one show share a row, so one answer settles them. */
+function grouped(files: Item[]) {
+  const groups = new Map<string, Item[]>();
+  for (const f of files) {
+    const show = !f.match && f.guess.season != null && f.candidates[0];
+    const key = show ? "show " + show.remote : "file " + f.id;
+    groups.set(key, [...(groups.get(key) || []), f]);
+  }
+  return [...groups.values()];
+}
+function common(files: Item[]) {
+  let folder = parent(files[0].path);
+  while (folder && !files.every((f) => f.path.startsWith(folder + "/")))
+    folder = parent(folder);
+  return folder;
+}
 function quality(v: Item) {
   return (
     (v.height >= 2160 ? "4K UHD" : v.height + "p") +
@@ -147,15 +174,14 @@ export default function App() {
     [query, Q] = useState(""),
     [imp, U] = useState<Item>({ files: [] }),
     [file, F] = useState<Item>({}),
+    [kind, K] = useState("movie"),
     [matches, H] = useState<Item[]>([]),
     [folder, L] = useState(""),
     [dirs, R] = useState<string[]>([]),
     [plan, A] = useState<Item>(),
-    [selected, S] = useState<number[]>([]),
     [version, V] = useState<Item>(),
     [choices, C] = useState<Item[]>([]),
-    [count, N] = useState(0),
-    [outcomes, O] = useState<Item[]>([]);
+    [count, N] = useState(0);
   const video = useRef<HTMLVideoElement>(null),
     last = useRef(0);
   const c = info?.session;
@@ -190,12 +216,14 @@ export default function App() {
   useEffect(() => {
     refresh().catch(fail);
   }, []);
+  const working =
+    ["queued", "running"].includes(imp.job?.status) ||
+    imp.files.some((f: Item) => f.status !== "pending");
   useEffect(() => {
-    if (page !== "import" || !["queued", "running"].includes(imp.job?.status))
-      return;
+    if (page !== "import" || !working) return;
     const id = setInterval(() => imports().catch(fail), 1500);
     return () => clearInterval(id);
-  }, [page, imp.job?.status]);
+  }, [page, working]);
   useEffect(() => {
     if (!c?.profile) return;
     const id = setInterval(
@@ -321,32 +349,48 @@ export default function App() {
             required
             placeholder="Password · 8 characters or more"
           />
-          {info.first && (
-            <>
-              <input
-                name="key"
-                type="password"
-                placeholder="TMDB key (optional)"
-              />
-              <label>
-                Library folder under /data
-                <input
-                  name="library"
-                  placeholder="Media if present, otherwise /data"
-                />
-              </label>
-              <a
-                href="https://www.themoviedb.org/settings/api"
-                target="_blank"
-                rel="noreferrer"
-              >
-                Get a TMDB API key ↗
-              </a>
-            </>
-          )}
           <Button type="submit">
             {info.first ? "Create administrator" : "Sign in"}
           </Button>
+        </Form>
+        {toast}
+      </main>
+    );
+  if (info.keyStep && !oauth)
+    return (
+      // A new key, so that no typed value carries over from the account form.
+      <main className="center" key="key-step">
+        {logo}
+        <h1>TMDB key</h1>
+        <Form
+          submit={async (a) => {
+            await api("setup_key", a);
+            await refresh();
+          }}
+        >
+          <input
+            name="key"
+            type="password"
+            required
+            autoComplete="off"
+            aria-label="TMDB key"
+            placeholder="Paste your key"
+          />
+          <a
+            href="https://www.themoviedb.org/settings/api"
+            target="_blank"
+            rel="noopener noreferrer"
+          >
+            Get a key ↗
+          </a>
+          <Button type="submit">Save key</Button>
+          <button
+            type="button"
+            onClick={() => api("setup_key").then(refresh).catch(fail)}
+          >
+            Skip
+          </button>
+          <small>You can add it later in Settings.</small>
         </Form>
         {toast}
       </main>
@@ -483,7 +527,11 @@ export default function App() {
     .filter((t) => t.seconds > 0)
     .sort((a, b) => b.updated - a.updated);
   const hero = title || recent[0] || filtered[0];
-  const ready = imp.files.filter((f: Item) => f.match && !f.duplicates);
+  const questions = grouped(
+    imp.files.filter((f: Item) => f.status === "pending"),
+  );
+  const busy = imp.files.filter((f: Item) => f.status !== "pending");
+  const unscanned = imp.library != null && !imp.job && !imp.files.length;
   function openTitle(t: Item) {
     P("title");
     T(t);
@@ -523,10 +571,43 @@ export default function App() {
     L(path);
     M("folders");
   }
-  async function review(ids: number[], mode = "move") {
-    S(ids);
-    A(await api("preview", { ids, mode }));
-    M("review");
+  function done() {
+    close();
+    return imports().then(refresh);
+  }
+  function match(m: Item, which: Item) {
+    const { remote, kind, season, episode } = m;
+    if (which.fix)
+      return api("fix_match", {
+        id: which.fix,
+        remote,
+        kind,
+        season,
+        episode,
+      })
+        .then(async (r) => {
+          await done();
+          if (r.kept) E("Match fixed. A file kept its old name.");
+        })
+        .catch(fail);
+    return api("match", {
+      remote,
+      kind,
+      ...(which.ids ? {} : { season, episode }),
+      ...which,
+    })
+      .then(done)
+      .catch(fail);
+  }
+  function fix(t: Item) {
+    F({
+      fix: t.id,
+      match: t,
+      guess: { title: t.title, season: t.season, episode: t.episode },
+    });
+    H([]);
+    K(t.kind || "movie");
+    M("match");
   }
   const target = panel === "edit" ? title : file.match;
   return (
@@ -698,78 +779,145 @@ export default function App() {
       {page === "import" && (
         <main>
           <div className="row">
-            <button onClick={() => pick("").catch(fail)}>Scan folder</button>
+            {!unscanned && (
+              <button onClick={() => pick("").catch(fail)}>Scan folder</button>
+            )}
             <button onClick={() => go("settings")}>Settings</button>
           </div>
-          <h1>{ready.length} ready</h1>
+          <h1>
+            {unscanned
+              ? "Nothing scanned yet"
+              : questions.length
+                ? questions.length +
+                  (questions.length > 1 ? " questions" : " question")
+                : working
+                  ? "Importing…"
+                  : "All done"}
+          </h1>
+          {unscanned && (
+            <button className="primary" onClick={() => pick("").catch(fail)}>
+              Choose folder
+            </button>
+          )}
           {imp.job && (
             <p>
               {["running", "queued"].includes(imp.job.status)
-                ? "Scanning…"
+                ? imp.job.kind === "match"
+                  ? "Matching…"
+                  : "Scanning…"
                 : imp.job.status === "failed"
-                  ? "Scan failed. Check your mount."
-                  : "Scan complete"}
+                  ? imp.job.kind === "match"
+                    ? "Matching failed. Check your TMDB key."
+                    : "Scan failed. Check your mount."
+                  : imp.job.kind === "match"
+                    ? "Matching complete"
+                    : "Scan complete"}
               {imp.job.errors ? " · " + imp.job.errors + " unreadable" : ""}
             </p>
           )}
-          {!imp.hasKey && (
+          {!imp.hasKey && !unscanned && (
             <button onClick={() => go("settings")}>Add TMDB key</button>
           )}
-          {!!ready.length && (
-            <button
-              className="primary"
-              onClick={() => review(ready.map((f: Item) => f.id)).catch(fail)}
-            >
-              Import
-            </button>
-          )}
-          {imp.files.map((f: Item) => (
+          {busy.map((f: Item) => (
             <div className="line" key={f.id}>
-              <div>
-                <strong>{f.match?.title || f.path.split("/").pop()}</strong>
-                <small>
-                  {f.path} · {quality(f.facts)}
-                  {f.duplicates ? " · Duplicate" : ""}
-                </small>
-              </div>
-              <div className="row">
-                {f.match && (
-                  <button onClick={() => review([f.id]).catch(fail)}>
-                    Import
-                  </button>
-                )}
-                <button
-                  onClick={() => {
-                    F(f);
-                    H([]);
-                    M("match");
-                  }}
-                >
-                  {f.match ? "Change" : "Match"}
-                </button>
-                <button
-                  onClick={() => {
-                    F(f);
-                    M("custom");
-                  }}
-                >
-                  Name it
-                </button>
-                <button
-                  onClick={() =>
-                    api("skip", { id: f.id }).then(imports).catch(fail)
-                  }
-                >
-                  Skip
-                </button>
+              <div className="what">
+                <strong>{named(f.match)}</strong>
+                <small>Importing…</small>
               </div>
             </div>
           ))}
-          {outcomes.map((o) => (
-            <p key={o.path}>
-              {o.ok ? "Imported" : o.error} · {o.path}
-            </p>
-          ))}
+          {questions.map((group) => {
+            const f = group[0],
+              many = group.length > 1,
+              ids = group.map((x) => x.id),
+              best = f.match || f.candidates[0];
+            return (
+              <div className="line" key={f.id}>
+                {f.match?.poster && (
+                  <img className="thumb" src={art(f.match.poster)} alt="" />
+                )}
+                <div className="what">
+                  <strong>
+                    {best
+                      ? named({
+                          ...best,
+                          ...(many ? { season: undefined } : {}),
+                        }) + (f.problem ? "" : "?")
+                      : f.path.split("/").pop()}
+                  </strong>
+                  {f.problem && <p role="alert">{f.problem}</p>}
+                  <small>
+                    {many
+                      ? group.length + " episodes · " + common(group)
+                      : f.path + " · " + quality(f.facts)}
+                  </small>
+                </div>
+                <div className="row">
+                  {best && (
+                    <button
+                      className="primary"
+                      onClick={() =>
+                        f.match
+                          ? api("retry", {
+                              id: f.id,
+                              keepBoth: f.problem?.startsWith("A different"),
+                            })
+                              .then(done)
+                              .catch(fail)
+                          : match(best, many ? { ids } : { id: f.id })
+                      }
+                    >
+                      {!f.problem
+                        ? "Yes"
+                        : f.problem.startsWith("A different")
+                          ? "Keep both"
+                          : "Retry"}
+                    </button>
+                  )}
+                  <button
+                    onClick={() => {
+                      F({ ...f, ids: many ? ids : undefined });
+                      H(f.candidates);
+                      K(
+                        f.match?.kind ||
+                          (f.guess.season != null ? "tv" : "movie"),
+                      );
+                      M("match");
+                    }}
+                  >
+                    {best ? "Change" : "Match"}
+                  </button>
+                  {!many && (
+                    <>
+                      <button
+                        onClick={() => {
+                          F(f);
+                          M("custom");
+                        }}
+                      >
+                        Name it
+                      </button>
+                      <button
+                        onClick={() =>
+                          api("skip", { id: f.id }).then(imports).catch(fail)
+                        }
+                      >
+                        Skip
+                      </button>
+                    </>
+                  )}
+                  <button
+                    onClick={() => {
+                      F({ path: many ? common(group) + "/" : f.path });
+                      M("ignore");
+                    }}
+                  >
+                    Ignore folder
+                  </button>
+                </div>
+              </div>
+            );
+          })}
         </main>
       )}
       {page === "settings" && (
@@ -778,7 +926,7 @@ export default function App() {
           <h2>Library</h2>
           <button onClick={() => pick("").catch(fail)}>Choose folder</button>
           <Form
-            key={imp.library}
+            key={imp.library + imp.mode}
             submit={async (a) => {
               await api("settings", a);
               await imports();
@@ -793,6 +941,13 @@ export default function App() {
                 placeholder="Media"
               />
             </label>
+            <label>
+              Importing
+              <select name="mode" defaultValue={imp.mode}>
+                <option value="move">Move files</option>
+                <option value="copy">Copy files</option>
+              </select>
+            </label>
             <input
               type="password"
               name="key"
@@ -804,6 +959,25 @@ export default function App() {
             This product uses the TMDB API but is not endorsed or certified by
             TMDB.
           </p>
+          {!!imp.ignored?.length && (
+            <>
+              <h2>Ignored folders</h2>
+              {imp.ignored.map((path: string) => (
+                <div className="line" key={path}>
+                  /data/{path}
+                  <button
+                    onClick={() =>
+                      api("unignore_folder", { folder: path })
+                        .then(imports)
+                        .catch(fail)
+                    }
+                  >
+                    Stop ignoring
+                  </button>
+                </div>
+              ))}
+            </>
+          )}
           <h2>Profiles</h2>
           {info.profiles.map((p: Item) => (
             <p key={p.id}>
@@ -903,29 +1077,7 @@ export default function App() {
           )}
           {panel === "review" && plan && (
             <>
-              <h2>
-                {plan.changes[0].existing ? "Reorganize" : "Import"}{" "}
-                {plan.changes.length}?
-              </h2>
-              <div className="row">
-                {!plan.changes[0].existing &&
-                  ["move", "copy"].map((mode) => (
-                    <button
-                      key={mode}
-                      className={plan.mode === mode ? "primary" : ""}
-                      onClick={() => review(selected, mode).catch(fail)}
-                    >
-                      {mode === "move" ? "Move" : "Copy"}
-                    </button>
-                  ))}
-              </div>
-              <p>
-                {plan.mode === "move"
-                  ? "Rename and move originals."
-                  : "Keep originals. Requires " +
-                    (plan.bytes / 1e9).toFixed(3) +
-                    " GB."}
-              </p>
+              <h2>Reorganize {plan.changes.length}?</h2>
               {plan.changes.map((f: Item) => (
                 <div key={f.id} className="change">
                   <small>{f.path}</small>→ {f.dest}
@@ -934,25 +1086,60 @@ export default function App() {
               <Form
                 submit={async () => {
                   const results = await api("approve", { plan: plan.id });
-                  O(results);
-                  if (plan.changes[0].existing) {
-                    const issue = results.find((r: Item) => r.error);
-                    if (issue) throw Error(issue.error);
-                  }
+                  const issue = results.find((r: Item) => r.error);
+                  if (issue) throw Error(issue.error);
                   close();
-                  await imports();
                   await refresh();
                 }}
               >
-                <button className="primary">
-                  {plan.changes[0].existing ? "Confirm move" : "Confirm import"}
-                </button>
+                <button className="primary">Confirm move</button>
               </Form>
+            </>
+          )}
+          {panel === "ignore" && (
+            <>
+              <h2>
+                {parent(file.path)
+                  ? "Ignore this folder?"
+                  : "Ignore everything?"}
+              </h2>
+              <p>/data/{parent(file.path)}</p>
+              <button
+                className="primary"
+                onClick={() =>
+                  api("ignore_folder", { folder: parent(file.path) })
+                    .then(() => {
+                      close();
+                      return imports();
+                    })
+                    .catch(fail)
+                }
+              >
+                Ignore
+              </button>
             </>
           )}
           {panel === "match" && (
             <>
-              <h2>Find a match</h2>
+              <h2>{file.fix ? "Fix match" : "Find a match"}</h2>
+              {matches.map((m) => (
+                <p key={m.remote}>
+                  <button
+                    onClick={() =>
+                      match(
+                        m,
+                        file.fix
+                          ? { fix: file.fix }
+                          : file.ids
+                            ? { ids: file.ids }
+                            : { id: file.id },
+                      )
+                    }
+                  >
+                    {m.title} ({m.year})
+                  </button>
+                </p>
+              ))}
               <Form
                 submit={async (a) => {
                   const rows = await api("search_tmdb", {
@@ -973,43 +1160,42 @@ export default function App() {
                   if (!rows.length) throw Error("No matches.");
                 }}
               >
-                <input
-                  name="query"
-                  required
-                  defaultValue={file.path.split("/").pop().split(".")[0]}
-                />
-                <select name="kind">
+                <input name="query" required defaultValue={file.guess.title} />
+                <select
+                  name="kind"
+                  aria-label="Type"
+                  value={kind}
+                  onChange={(e) => K(e.target.value)}
+                >
                   <option value="movie">Movie</option>
                   <option value="tv">TV show</option>
                 </select>
-                <div className="row">
-                  <label>
-                    Season
-                    <input name="season" type="number" defaultValue={1} />
-                  </label>
-                  <label>
-                    Episode
-                    <input name="episode" type="number" defaultValue={1} />
-                  </label>
-                </div>
+                {kind === "tv" && (
+                  <div className="row">
+                    <label>
+                      Season
+                      <input
+                        name="season"
+                        type="number"
+                        defaultValue={
+                          file.match?.season ?? file.guess.season ?? 1
+                        }
+                      />
+                    </label>
+                    <label>
+                      Episode
+                      <input
+                        name="episode"
+                        type="number"
+                        defaultValue={
+                          file.match?.episode ?? file.guess.episode ?? 1
+                        }
+                      />
+                    </label>
+                  </div>
+                )}
                 <button>Search TMDB</button>
               </Form>
-              {matches.map((m) => (
-                <p key={m.remote}>
-                  <button
-                    onClick={() =>
-                      api("match", { ...m, id: file.id })
-                        .then(() => {
-                          close();
-                          imports();
-                        })
-                        .catch(fail)
-                    }
-                  >
-                    {m.title} ({m.year})
-                  </button>
-                </p>
-              ))}
             </>
           )}
           {["custom", "edit"].includes(panel) && (
@@ -1021,9 +1207,7 @@ export default function App() {
                     id: panel === "edit" ? title!.id : file.id,
                     ...a,
                   });
-                  close();
-                  await refresh();
-                  await imports();
+                  await done();
                 }}
               >
                 <input
@@ -1048,6 +1232,9 @@ export default function App() {
                 </label>
                 <button className="primary">Save</button>
               </Form>
+              {panel === "edit" && title && (
+                <button onClick={() => fix(title)}>Fix match</button>
+              )}
               {panel === "edit" && title && (
                 <button
                   onClick={() =>

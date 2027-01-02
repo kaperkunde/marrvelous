@@ -9,7 +9,8 @@ The first design round for V1. Minimal and opinionated: closer to Apple than to 
 - **Details on request.** File paths, codecs and sizes sit one tap away.
 - **Artwork brings the color.** The interface stays navy and white.
 - **Be honest about quality.** Show encoded resolution and track details. A 4K file alone cannot establish native 4K detail.
-- **Nothing moves without approval.** Never delete a file.
+- **Fewer taps is better.** Act as soon as the answer is known, ask only real questions, and let people correct later.
+- **Nothing is lost.** Never delete or overwrite a file.
 
 ## Copy
 
@@ -81,15 +82,15 @@ Every control is at least 44 px and shows a yellow focus ring.
 
 ## Profiles and setup
 
-The wizard creates the first administrator and helps them enter their own TMDB API key. Administrators can create more administrators and viewers. An administrator signs in on each device. In playback mode, pick a profile. Administrators also have viewer profiles. Each profile has its own watch history and resume points. Everyone sees the full library. A PIN can protect administrative controls. Picking an administrator's viewing profile alone grants no administrative access.
+The wizard creates the first administrator, then asks for their own TMDB API key as a separate step that can be skipped. Administrators can create more administrators and viewers. An administrator signs in on each device. In playback mode, pick a profile. Administrators also have viewer profiles. Each profile has its own watch history and resume points. Everyone sees the full library. A PIN can protect administrative controls. Picking an administrator's viewing profile alone grants no administrative access.
 
 ## Folders
 
 Decided:
 
-- People choose where the sorted library goes.
+- The sorted library goes in the media folder. People can change it in Settings.
 - They can add any number of folders to import from.
-- On first run, the wizard looks in the TRaSH data folder (default `/data` in Docker and Podman). If there's media in it, it starts an import. The usual review and confirmation still apply.
+- On first run, the wizard scans only the media folder: `Media` in the mounted folder (`/data` in Docker and Podman). A container can't see the host's folder name, so a mount with Movies or TV folders counts as the media folder and those are scanned. Otherwise nothing is scanned until someone picks a folder.
 
 A container sees only the folders it was given when it started. The web page can't open the host's folder picker or add a folder later. **Proposed:**
 
@@ -102,19 +103,20 @@ One mount also keeps Move instant: Linux can't rename a file from one mount to a
 
 ## Import
 
-After setup, administrators start imports manually. Choose a folder under the mounted data directory or rescan the whole directory. Show only unindexed files, including files added by other applications. V1 does not watch folders.
+After setup, administrators start imports manually. Choose a folder under the mounted data directory or rescan the whole directory. Show only unindexed files, including files added by other applications. V1 does not watch folders. **Ignore folder** drops a folder and its subfolders from this and later scans without touching files. Settings lists ignored folders.
 
-1. Show what's ready and ask what's unclear.
-2. Ask how to bring the files in, before anything starts:
-   - **Move** (default) renames the originals and sorts them into the library. It needs no extra space, so a full disk is fine.
-   - **Copy** puts renamed copies in the library and leaves the originals alone. Show the space it needs, and don't start if it won't fit.
-3. Both use TRaSH-style folders and names. There is no delete step.
+1. A certain match is imported as soon as it is known. There is no batch, Import button or confirm screen.
+2. The import screen lists only open questions, plus what is importing or failed, with the reason and a retry. One answer imports, and settles all unsure episodes of a show.
+3. **Move** (default) renames the originals and sorts them into the library. **Copy** leaves the originals alone. It is one setting.
+4. Files already in a TRaSH-style structure join the library where they are. Existing show and type folders are reused.
+5. A different file with the same name, or an exact duplicate, stays put and becomes a question. Every move is recorded.
+6. **Fix match** on a title corrects it later, and renames only files Marrvelous placed.
 
 Folder, naming and quality rules: [TRaSH Guides rules](../docs/trash-guides/README.md).
 
 ## Matching and custom entries
 
-For an uncertain match, show likely TMDB titles with years. Let the administrator search again, choose **Name it** or skip the file. Skipping leaves it untouched.
+After a scan, look up each new title once. A match is certain with an id in the name, or the same title and year, or without a year the only title of that name. A film outside a library structure also needs a fitting length. Otherwise ask about the most likely one, with one tap to accept. For an uncertain match, show likely TMDB titles with years. Let the administrator search again, choose **Name it** or skip the file. Skipping leaves it untouched.
 
 **Name it** opens a form with a title, optional description, other editable metadata and an optional artwork upload. Show a placeholder until artwork is available. Custom entries need no TMDB record. Allow edits later from the title page. Keep user edits through rescans. Preview any resulting file changes separately before applying them.
 
@@ -125,10 +127,10 @@ V1 includes a Model Context Protocol server. Every action available in the UI mu
 - Use OAuth with Better Auth and reuse the shared MCP and authentication packages from common where available. Bind each connection to the authorizing account. Check the role on every call. Switching viewing profiles cannot elevate privileges.
 - Use the same application functions for both interfaces. Enforce permissions, mounted folder boundaries, validation and confirmation in those functions.
 - Let an administrator start a scan, check progress, list unresolved files in batches, inspect file facts, search TMDB, assign or correct matches, and create or edit custom entries including artwork.
-- Return a reviewable plan with source and destination paths for renames, moves and copies. An assistant authorized by an administrator can review, approve and execute that exact plan on its own, without a separate human prompt. If files or destinations change, the assistant must review and approve a fresh plan. Never overwrite or delete media.
+- Matching or naming a file imports it at once, as in the UI. Reorganizing files already in the library returns a plan that the assistant reviews and approves. If files or destinations change, it needs a fresh plan. Never overwrite or delete media.
 - Return per-file outcomes and outstanding questions so an assistant can continue a large import across calls.
 
-Test each UI action through MCP as well. For example, an administrator can use an assistant to sort a mixed folder, resolve ambiguous matches, name a home video, review the changes and confirm the import without human intervention after authorization. A viewer cannot apply those changes.
+Test each UI action through MCP as well. For example, an administrator can use an assistant to sort a mixed folder, resolve ambiguous matches, name a home video and have it imported without human intervention after authorization. A viewer cannot apply those changes.
 
 ## File analysis
 
@@ -146,8 +148,8 @@ Use responsive layouts for desktop and mobile browsers, following PCP and the sh
 
 | Screen | What it does |
 | --- | --- |
-| [Import](screens/import.html) | What's ready, one button, then the questions |
-| [Confirm import](screens/confirm.html) | Move or copy |
+| [Import](screens/import.html) | Only the questions (the picture predates this) |
+| [Confirm import](screens/confirm.html) | Earlier design, replaced by the Move or Copy setting |
 | [Library](screens/library.html) | One featured title, one row of posters |
 | [Title](screens/title.html) | Play, one sentence, audio, subtitles, quality |
 | [Quality](screens/quality.html) | Encoded resolution and file details |

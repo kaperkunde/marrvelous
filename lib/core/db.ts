@@ -27,8 +27,28 @@ export function db() {
  CREATE INDEX IF NOT EXISTS pending_hash ON files(hash,status);
  CREATE TABLE IF NOT EXISTS plans(id TEXT PRIMARY KEY,body TEXT,status TEXT);
  CREATE TABLE IF NOT EXISTS cache(k TEXT PRIMARY KEY,data TEXT,expires INTEGER);
+ CREATE TABLE IF NOT EXISTS ignored(folder TEXT PRIMARY KEY);
+ CREATE TABLE IF NOT EXISTS moves(id INTEGER PRIMARY KEY,file INTEGER,source TEXT,dest TEXT,mode TEXT,at INTEGER,done INTEGER);
  CREATE TABLE IF NOT EXISTS commands(profile INTEGER PRIMARY KEY,body TEXT);
  `);
+  // Columns added since the first release.
+  for (const [table, column, type] of [
+    ["files", "looked", "INTEGER DEFAULT 0"],
+    ["files", "candidates", "TEXT DEFAULT '[]'"],
+    ["jobs", "kind", "TEXT DEFAULT 'scan'"],
+    ["files", "problem", "TEXT"],
+    ["files", "claimed", "INTEGER DEFAULT 0"],
+    ["files", "keep_both", "INTEGER DEFAULT 0"],
+    // Everything indexed before files could stay in place was put there here.
+    ["locations", "placed", "INTEGER DEFAULT 1"],
+  ])
+    if (
+      !connection
+        .prepare("PRAGMA table_info(" + table + ")")
+        .all()
+        .some((c) => c.name === column)
+    )
+      connection.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${type}`);
   connection
     .prepare("INSERT OR IGNORE INTO settings VALUES(?,?)")
     .run("secret", randomBytes(32).toString("base64"));

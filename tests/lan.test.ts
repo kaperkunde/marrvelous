@@ -36,7 +36,14 @@ test("plain HTTP on a local network: setup, sign-in and origin checks", async ()
     new Request(site + "/api/auth/get-session", { headers: { cookie } }),
   );
   assert.equal((await session.json()).user.email, owner.email);
-  assert.ok((await (await app.action("status", {}, cookie)).json()).session);
+  const pending = await (await app.action("status", {}, cookie)).json();
+  assert.ok(pending.session);
+  assert.equal(pending.keyStep, true);
+  // Skipping ends the step, also when sent twice.
+  assert.equal((await app.action("setup_key", {}, cookie)).status, 200);
+  assert.equal((await app.action("setup_key", {}, cookie)).status, 200);
+  const done = await (await app.action("status", {}, cookie)).json();
+  assert.equal(done.keyStep, undefined);
 });
 test("plain HTTP on a local network: MCP takes only the token", async () => {
   for (const bearer of [undefined, "wrong", token + "x", "a.b.c"]) {

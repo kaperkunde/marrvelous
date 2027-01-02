@@ -1,0 +1,127 @@
+import { filenameParse } from "@ctrl/video-filename-parser";
+
+/** What a file's name and folders say it is. Paths are relative to the mount. */
+export type Name = {
+  title: string;
+  year: string;
+  season: number | null;
+  episode: number | null;
+  /** One file holding several episodes. */
+  several: boolean;
+  /** In a TRaSH-style library folder, so it can stay where it is. */
+  structured: boolean;
+  id?: { source: "tmdb" | "tvdb" | "imdb"; value: string };
+};
+export const folderTypes = {
+  tv: /^(tv|tv[ _-]?shows|shows|series)$/i,
+  movie: /^(movies|films)$/i,
+};
+/** The number of a "Season 01" or "Specials" folder. */
+export function seasonFolder(name: string) {
+  const m = /^(?:season[ ._-]?(\d{1,3})|specials)$/i.exec(name);
+  return m ? Number(m[1] || 0) : null;
+}
+/** Titles that only differ in case, accents, punctuation or "&" are equal. */
+export function normalize(title: string) {
+  return title
+    .normalize("NFKD")
+    .replace(/\p{M}|['\u2019]/gu, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[^\p{L}\p{N}]+/gu, " ")
+    .trim();
+}
+const ids = /[[{](tmdb|tvdb|imdb)(?:id)?[-= ](tt\d+|\d+)[\]}]/gi;
+const generic = /^(movie|video|film|main|feature|title|disc ?\d*|vts.*|\d)$/i;
+const marker =
+  /(?<![a-z0-9])(?:s(\d{1,2})[ ._-]?e(\d{1,3})|(\d{1,2})x(\d{2,3})(?!\d))/i;
+const several = /s\d+[ ._-]?e\d+(?:[ ._-]?e\d+|-\d+(?![\dp]))/i;
+/** The title and year of one name, without ids and release tags. */
+function titled(name: string) {
+  const text = name.replace(ids, " ").trim();
+  const parsed = text ? filenameParse(text) : undefined;
+  const title = (parsed?.title || "").replace(/[\s([-]+$/, ""),
+    year = parsed?.year || "";
+  // A year that has not come yet belongs to the title: Blade Runner 2049.
+  return Number(year) > new Date().getFullYear() + 2
+    ? { title: title + " " + year, year: "" }
+    : { title, year };
+}
+export function parsePath(path: string): Name {
+  const folders = path.split("/");
+  const stem = folders.pop()!.replace(/\.[^.]+$/, "");
+  const type = folders.findLastIndex(
+    (f) => folderTypes.tv.test(f) || folderTypes.movie.test(f),
+  );
+  const tv = type >= 0 && folderTypes.tv.test(folders[type]);
+  const inside = type >= 0 ? folders.slice(type + 1) : [];
+  const found = marker.exec(stem);
+  const season = found ? Number(found[1] ?? found[3]) : null;
+  const episode = found ? Number(found[2] ?? found[4]) : null;
+  const id = (...names: (string | undefined)[]) => {
+    for (const name of names) {
+      const m = name && [...name.matchAll(ids)][0];
+      if (m)
+        return {
+          source: m[1].toLowerCase() as "tmdb" | "tvdb" | "imdb",
+          value: m[2],
+        };
+    }
+  };
+  const base = { season, episode, several: several.test(stem) };
+
+  if (found) {
+    const own = titled(stem.slice(0, found.index));
+    // TV/Show (Year)/Season 01/episode
+    if (tv && inside.length === 2 && seasonFolder(inside[1]) === season) {
+      const show = titled(inside[0]),
+        known = id(inside[0], stem);
+      if (show.title && (show.year || known))
+        return { ...base, ...show, id: known, structured: true };
+    }
+    const above = folders.findLast(
+      (f) => seasonFolder(f) === null && !folderTypes.tv.test(f),
+    );
+    const show = titled(above || "");
+    const named = !own.title
+      ? show
+      : !own.year && normalize(own.title) === normalize(show.title)
+        ? show
+        : own;
+    return { ...base, ...named, id: id(above, stem), structured: false };
+  }
+
+  const parent = folders.at(-1);
+  const own = titled(stem);
+  const folder =
+    parent && !folderTypes.tv.test(parent) && !folderTypes.movie.test(parent)
+      ? titled(parent)
+      : undefined;
+  const words = new Set(normalize(folder?.title || "").split(" "));
+  const related =
+    own.title.length <= 4 ||
+    normalize(own.title)
+      .split(" ")
+      .some((w) => words.has(w));
+  const named =
+    folder?.title &&
+    (generic.test(stem) || (folder.year && !own.year && related))
+      ? folder
+      : own;
+  const known = id(stem, parent);
+  // Movies/Title (Year)/file, leaving out samples, trailers and other extras.
+  const structured =
+    type >= 0 &&
+    !tv &&
+    inside.length === 1 &&
+    !!folder?.title &&
+    !!(folder.year || known) &&
+    !/(sample|trailer)$/i.test(stem) &&
+    (generic.test(stem) || normalize(own.title) === normalize(folder.title));
+  return {
+    ...base,
+    ...(structured ? folder! : named),
+    id: known,
+    structured,
+  };
+}
