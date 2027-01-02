@@ -62,20 +62,31 @@ const descriptions: Record<string, string> = {
   list_folders:
     "List subfolders relative to the mounted data root. Start with an empty string.",
   scan: "Queue an incremental scan of a relative folder.",
-  imports: "Read scan progress, candidate files, matches and duplicates.",
+  imports:
+    "Read scan progress, files that need a decision or are importing, files waiting to finish, broken and skipped files, their problems, and ignored folders.",
   search_tmdb: "Search TMDB by name. Use tv for series.",
   match:
-    "Match a pending file ID to a TMDB ID and optionally a season and episode.",
-  custom: "Name an unmatched file. Image is optional base64 artwork.",
+    "Match a pending file ID, or several episode IDs of one show, to a TMDB ID. This imports at once: files outside a library structure are moved or copied, per settings, with no plan or approval.",
+  custom:
+    "Name an unmatched file and import it at once, with no plan or approval. Image is optional base64 artwork.",
   edit: "Edit title metadata and optional base64 artwork.",
   refresh: "Refresh a TMDB title while preserving edits.",
   skip: "Leave an unmatched file untouched.",
+  restore:
+    "Bring back a skipped file, or use a broken file anyway despite its failed check. Both are listed by imports. A certain match may then import at once.",
+  ignore_folder:
+    "Ignore a folder and its subfolders: pending entries leave the list and scans skip it. An empty string is the whole mount. Files stay untouched.",
+  unignore_folder:
+    "Stop ignoring a folder listed by imports. A later scan finds its files.",
   reorganize:
     "Preview moving and renaming indexed versions under the configured library folder using current metadata. Supply version IDs from library, then approve the plan.",
-  preview:
-    "Plan moves or copies for pending file IDs. Review the returned paths before approval.",
-  approve: "Execute a reviewed import by plan ID, including any renames.",
-  settings: "Set the relative library folder and optional TMDB key.",
+  approve: "Execute a reviewed reorganize plan by ID.",
+  settings:
+    "Set the relative library folder, how files are imported (move or copy) and an optional TMDB key.",
+  retry:
+    "Import a file that has a match: after a problem, or to accept the match it shows. keepBoth keeps a second file of the same name beside the first.",
+  fix_match:
+    "Change the match of a library title. Renames files that Marrvelous placed, at once. Files adopted in place keep their names.",
   add_profile:
     "Add a viewer or supply an email and password for another administrator.",
   set_pin: "Change your admin PIN. Empty removes it.",

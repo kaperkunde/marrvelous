@@ -194,6 +194,16 @@ dialog::backdrop {
 .line > div {
   max-width: 100%;
 }
+.thumb {
+  width: 52px;
+  aspect-ratio: 2/3;
+  object-fit: cover;
+  border-radius: 8px;
+}
+.line .what {
+  flex: 1 1 200px;
+  min-width: 0;
+}
 main,
 dialog {
   overflow-wrap: anywhere;

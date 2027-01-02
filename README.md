@@ -10,9 +10,11 @@ Use a disposable folder containing copies of authorized media for the first run.
 MEDIA_DIR=/path/to/test-media docker compose up --build
 ```
 
-Open [Marrvelous](http://localhost:3000), create the first administrator, and select a profile. Setup scans the mounted folder. Import shows pending files. If present, the Media folder is selected by default as the destination. Check the destination in Settings, then review the paths before confirming Move or Copy. Move removes the old directory entry after linking the new one. Use Copy for files managed by other applications.
+Open [Marrvelous](http://localhost:3000), create the first administrator, add a TMDB key or skip that step, and select a profile. Setup then scans the Media folder in the mounted folder, or its Movies and TV folders if the mount is the media folder itself. Otherwise nothing is scanned until you choose a folder in Import.
 
-A personal [TMDB key](https://www.themoviedb.org/settings/api) enables matching. Matching sends parsed titles to TMDB. Leave the key blank for a local-only test and choose **Name it**. This product uses the TMDB API but is not endorsed or certified by TMDB.
+A certain match is imported at once, once the file is whole and has been left alone for five minutes. Outside a sorted library its length must also agree with TMDB. Before it moves a file by itself, Marrvelous also samples its contents; one with gaps becomes a question. Trailers, samples and other extras are never matched by themselves. Files already in a TRaSH-style structure (`TV/Show (Year)/Season 01/…`, `Movies/Title (Year)/…`) join the library where they are. Others are moved into the media folder without a review step. **Settings** can copy instead; use that for files managed by other applications. Import lists only what needs an answer, and what is importing or failed. **Ignore folder** leaves a folder out of scans. A wrong title can be put right with **Edit**, then **Fix match**. Nothing is overwritten, and a conflict or exact duplicate stays where it is.
+
+A personal [TMDB key](https://www.themoviedb.org/settings/api) enables matching. Matching sends parsed titles to TMDB after each scan. Add it during setup or later in **Settings**, which also matches the files already waiting. Skip it for a local-only test and choose **Name it**. This product uses the TMDB API but is not endorsed or certified by TMDB.
 
 Use **Settings** to add viewers or administrators and set a PIN. Open the profile switcher to lock administrative controls. Connect an OAuth-capable MCP client at `/mcp`. Only authorize trusted clients. Consent grants full administrator access, including independently approving and executing file changes. The first-run owner must exist before OAuth authorization.
 
@@ -57,7 +59,7 @@ Tests generate disposable video and simulate TMDB. The [deployment notes](docs/d
 
 ## V1 goals
 
-- Import existing movie and television libraries from mounted folders, with preview and approval before reorganizing files.
+- Import existing movie and television libraries from mounted folders, acting on certain matches and asking about the rest.
 - Match titles with TMDB or create custom entries with editable metadata and artwork uploads.
 - Expose every UI action through an authenticated [MCP server](design/README.md#mcp), including administrator actions, with the same permissions and confirmations.
 - Follow the [TRaSH Guides](docs/trash-guides/README.md) for folders, file names and quality.

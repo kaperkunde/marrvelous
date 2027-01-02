@@ -1,8 +1,11 @@
 import { get, box, need, one, run, state, Problem, type Row } from "./db";
 import sharp from "sharp";
+import { normalize } from "./names";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 
+export class Unauthorized extends Problem {}
+export class Missing extends Problem {}
 const pending = new Map<string, Promise<any>>();
 let queue = Promise.resolve(),
   next = 0;
@@ -59,7 +62,11 @@ export function lookup(path: string, force = false) {
             );
           continue;
         }
-        need(r.ok, "TMDB could not complete this request. Check your key.");
+        const refused = "TMDB could not complete this request. Check your key.";
+        if (r.status === 401 || r.status === 403)
+          throw new Unauthorized(refused);
+        if (r.status === 404) throw new Missing("TMDB has no such title.");
+        need(r.ok, refused);
         let data;
         if (art) {
           need(
@@ -86,36 +93,56 @@ export function lookup(path: string, force = false) {
   pending.set(path, job);
   return job;
 }
-export function parseName(file: string) {
-  const name = file
-    .split("/")
-    .pop()!
-    .replace(/\.[^.]+$/, "")
-    .replace(/[._]/g, " ");
-  const ep = name.match(/\bS(\d{1,2})E(\d{1,3})/i);
-  const year = name.match(/\b(19\d\d|20\d\d)\b/);
-  const title = name
-    .split(/\b(?:S\d+E\d+|19\d\d|20\d\d|\d{3,4}p|WEB-DL|BluRay)\b/i)[0]
-    .replace(/[ (\[-]+$/, "")
-    .trim();
-  return {
-    title: title || name,
-    year: year?.[0] || "",
-    season: ep ? +ep[1] : null,
-    episode: ep ? +ep[2] : null,
-  };
+const words = (title: string) => new Set(normalize(title).split(" "));
+/** How much of two titles is shared, from 0 to 1. */
+function similarity(a: string, b: string) {
+  const x = words(a),
+    y = words(b);
+  return (2 * [...x].filter((w) => y.has(w)).length) / (x.size + y.size);
 }
-export async function search(q: string, tv: boolean) {
+/**
+ * Most likely first: the whole title, then the shared words, then the closest
+ * year, then TMDB's order.
+ */
+export function rank(found: Row[], title: string, year = "") {
+  const score = (m: Row) =>
+    (normalize(m.title) === normalize(title) ? 100 : 0) +
+    similarity(m.title, title) * 10 +
+    (year && m.year
+      ? Math.max(0, 2 - Math.abs(Number(m.year) - Number(year)))
+      : 0);
+  return [...found].sort((a, b) => score(b) - score(a));
+}
+const result = (kind: string, m: Row): Row => ({
+  kind,
+  remote: m.id,
+  title: m.title || m.name,
+  year: (m.release_date || m.first_air_date || "").slice(0, 4),
+});
+export async function search(q: string, tv: boolean, year = "") {
   const kind = tv ? "tv" : "movie";
+  const query = q.trim().toLowerCase();
+  const find = (text: string) =>
+    lookup("/search/" + kind + "?query=" + encodeURIComponent(text));
+  let data = await find(query);
+  if (!data.results.length && query.includes(" and "))
+    data = await find(query.replace(/ and /g, " & "));
+  return rank(
+    (data.results as Row[]).map((m) => result(kind, m)),
+    q,
+    year,
+  ).slice(0, 8);
+}
+/** The title behind an id in a file name. */
+export async function byId(id: { source: string; value: string }, tv: boolean) {
+  const kind = tv ? "tv" : "movie";
+  if (id.source === "tmdb")
+    return result(kind, await lookup("/" + kind + "/" + id.value));
   const data = await lookup(
-    "/search/" + kind + "?query=" + encodeURIComponent(q.trim().toLowerCase()),
+    "/find/" + id.value + "?external_source=" + id.source + "_id",
   );
-  return data.results.slice(0, 8).map((m: Row) => ({
-    kind,
-    remote: m.id,
-    title: m.title || m.name,
-    year: (m.release_date || m.first_air_date || "").slice(0, 4),
-  }));
+  const found = data[kind + "_results"]?.[0];
+  return found && result(kind, found);
 }
 export async function details(m: Row, force = false) {
   need(
@@ -130,21 +157,25 @@ export async function details(m: Row, force = false) {
     title: d.name || d.title,
     year: (d.first_air_date || d.release_date || "").slice(0, 4),
     description: d.overview,
+    runtime: d.runtime,
   };
   if (m.kind === "tv") {
     need(
       Number.isInteger(m.season) && Number.isInteger(m.episode),
       "Choose a season and episode.",
     );
-    const ep = await lookup(
-      path + "/season/" + m.season + "/episode/" + m.episode,
-      force,
+    // One request covers every episode of the season.
+    const season = await lookup(path + "/season/" + m.season, force);
+    const ep = season.episodes?.find(
+      (e: Row) => e.episode_number === m.episode,
     );
+    if (!ep) throw new Missing("TMDB has no such episode.");
     Object.assign(result, {
       season: m.season,
       episode: m.episode,
       subtitle: ep.name,
       description: ep.overview,
+      runtime: ep.runtime,
     });
   }
   for (const [k, url] of [

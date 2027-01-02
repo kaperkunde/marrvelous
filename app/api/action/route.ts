@@ -2,8 +2,12 @@ import { context, register, site } from "../../../lib/auth";
 import { originProblem } from "../../../lib/core/site";
 import { one, run, get, set, box, Problem, need } from "../../../lib/core/db";
 import { action, profiles } from "../../../lib/actions";
-import { safe, folders, enqueue, wake } from "../../../lib/core/media";
-import { statSync } from "node:fs";
+import {
+  mediaFolders,
+  enqueue,
+  enqueueMatch,
+  wake,
+} from "../../../lib/core/media";
 import { z } from "zod";
 export async function POST(req: Request) {
   try {
@@ -22,18 +26,8 @@ export async function POST(req: Request) {
           email: z.email(),
           password: z.string().min(8),
           username: z.string().trim().min(1).max(100),
-          library: z.string().max(800).optional(),
-          key: z.string().optional(),
         })
         .parse(a);
-      if (user.library?.trim())
-        need(
-          statSync(safe(user.library.trim()), {
-            throwIfNoEntry: false,
-          })?.isDirectory(),
-          "Choose an existing folder under /data.",
-        );
-
       need(
         run(
           "INSERT OR IGNORE INTO settings VALUES('creating',?)",
@@ -43,18 +37,15 @@ export async function POST(req: Request) {
       );
       try {
         await register(user.username, user.email, user.password);
-        if (user.key) set("key", box().seal(user.key));
+        // The first scan waits for the key step, so that it can match.
+        set("setup", "key");
+        // Imports go to the media folder, made on the first one if needed.
         try {
-          const choices = await folders("");
-          const library =
-            user.library?.trim() ||
-            choices.find((n) => n.toLowerCase() === "media") ||
-            "";
-          set("library", library);
-          enqueue("");
+          set("library", mediaFolders().library);
         } catch {
-          /* mount can be added later */
+          set("library", "Media"); // The mount can be added later.
         }
+        set("tidied", "1");
         return Response.json(true);
       } finally {
         run("DELETE FROM settings WHERE k='creating'");
@@ -69,8 +60,30 @@ export async function POST(req: Request) {
           ? { profile: c.profile, owner: c.owner, admin: c.admin, pin: c.pin }
           : null,
         profiles: c ? profiles() : [],
+        ...(c && get("setup") === "key" ? { keyStep: true } : {}),
       });
     need(c, "Sign in again.");
+    // Only administrators have a session. No profile is selected yet.
+    if (name === "setup_key") {
+      const { key } = z
+        .object({ key: z.string().max(2000).optional() })
+        .parse(a);
+      if (get("setup") !== "key") {
+        need(!key, "Add the key in Settings.");
+        return Response.json(true);
+      }
+      if (key) {
+        set("key", box().seal(key));
+        enqueueMatch();
+      }
+      set("setup", "");
+      try {
+        mediaFolders().scan.forEach(enqueue);
+      } catch {
+        /* mount can be added later */
+      }
+      return Response.json(true);
+    }
     if (name === "poll") {
       const cmd = one(
         "DELETE FROM commands WHERE profile=? RETURNING body",

@@ -14,6 +14,9 @@ importers:
       '@better-auth/mcp':
         specifier: ^1.7.32
         version: 1.7.32(@better-auth/core@1.7.32(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(@opentelemetry/api@1.9.1)(better-call@1.4.6(zod@4.6.7))(jose@6.3.1)(kysely@0.29.10)(nanostores@1.5.5))(@better-auth/utils@0.5.3)(@better-fetch/fetch@1.3.3)(better-auth@1.7.32(@opentelemetry/api@1.9.1)(@types/react@19.3.4)(next@16.5.3(@opentelemetry/api@1.9.1)(@types/node@26.6.12)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(better-call@1.4.6(zod@4.6.7))
+      '@ctrl/video-filename-parser':
+        specifier: ^5.14.11
+        version: 5.14.11
       '@kaperkunde/auth':
         specifier: ^0.3.3
         version: 0.3.3(2eabab70a1741ff2c2fd559e93c66980)
@@ -216,6 +219,10 @@ packages:
 
   '@better-fetch/fetch@1.3.3':
     resolution: {integrity: sha512-U6SlDt/GUWtK2JAxS/NhdoYTEim+EL1G5byz2TUj83KjLZBUpYzb5SmX0aXaCnbGkAjFKnV/o/0+cyXMbEcqqg==}
+
+  '@ctrl/video-filename-parser@5.14.11':
+    resolution: {integrity: sha512-QpSB6/POLHJPPgqAcGb6Z/cd4gNx3u0r9eMm70Ifqvd+j2Yyo0kfLwWCAVy3UJdb8NydOnviSHu9eumR0sJ6MQ==}
+    engines: {node: '>=22'}
 
   '@emnapi/runtime@1.11.3':
     resolution: {integrity: sha512-Xz4Tpyki7XyrpbUK1jR1AhdAdaXyhhY4lZ3neLodmhpuWfy2PAQN5B46sAiU4liOXGLkHypn/qU+jvfWSCYYLA==}
@@ -1479,6 +1486,8 @@ snapshots:
       '@noble/hashes': 2.5.1
 
   '@better-fetch/fetch@1.3.3': {}
+
+  '@ctrl/video-filename-parser@5.14.11': {}
 
   '@emnapi/runtime@1.11.3':
     dependencies:

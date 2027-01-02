@@ -16,13 +16,23 @@ import {
 import {
   apply,
   preview,
+  decide,
+  retry,
+  fixMatch,
   pending,
   safe,
   folders,
   enqueue,
+  enqueueMatch,
+  restore,
+  choose,
+  ignore,
+  unignore,
+  ignoredFolders,
   wake,
 } from "./core/media";
-import { details, upload, search } from "./core/catalog";
+import { details, upload, search, Missing } from "./core/catalog";
+import { parsePath } from "./core/names";
 import { existsSync, statSync } from "node:fs";
 const id = z.number().int().positive(),
   text = z.string().trim().min(1).max(200),
@@ -55,20 +65,35 @@ export const tools = {
   imports: z.object({}),
   search_tmdb: z.object({ query: text, tv: z.boolean() }),
   match: z.object({
-    id,
+    id: id.optional(),
+    ids: z.array(id).min(1).max(2000).optional(),
     remote: id,
     kind: z.enum(["movie", "tv"]),
     season: z.number().int().nonnegative().optional(),
     episode: id.optional(),
   }),
   custom: z.object({ id, ...metadata }),
+  retry: z.object({ id, keepBoth: z.boolean().optional() }),
+  fix_match: z.object({
+    id,
+    remote: z.number().int().positive(),
+    kind: z.enum(["movie", "tv"]),
+    season: z.number().int().nonnegative().optional(),
+    episode: z.number().int().positive().optional(),
+  }),
   edit: z.object({ id, ...metadata }),
   refresh: z.object({ id }),
   skip: z.object({ id }),
+  restore: z.object({ id }),
+  ignore_folder: z.object({ folder }),
+  unignore_folder: z.object({ folder }),
   reorganize: z.object({ versions: z.array(id).min(1) }),
-  preview: z.object({ ids: z.array(id), mode: z.enum(["move", "copy"]) }),
   approve: z.object({ plan: text }),
-  settings: z.object({ folder, key: z.string().max(2000).optional() }),
+  settings: z.object({
+    folder,
+    key: z.string().max(2000).optional(),
+    mode: z.enum(["move", "copy"]).optional(),
+  }),
   add_profile: z.object({
     username: text,
     email: z.email().optional(),
@@ -177,23 +202,74 @@ export async function action(c: Context, name: string, raw: Row) {
     case "scan":
       enqueue(a.folder);
       return true;
-    case "imports":
+    case "imports": {
       wake();
+      const job = one(
+        "SELECT id,folder,status,kind,updated,(SELECT errors FROM jobs WHERE kind='scan' ORDER BY id DESC LIMIT 1) AS errors FROM jobs ORDER BY id DESC LIMIT 1",
+      );
+      // A file still waiting for its lookup is not a question yet.
+      const looking =
+        !!get("key") &&
+        !!one("SELECT id FROM jobs WHERE status IN ('queued','running')");
       return {
-        files: pending(),
-        job: one("SELECT * FROM jobs ORDER BY id DESC LIMIT 1"),
+        files: pending()
+          .filter(
+            (f) =>
+              !looking ||
+              f.status !== "pending" ||
+              f.looked ||
+              f.match ||
+              f.problem,
+          )
+          .map((f) => ({ ...f, guess: parsePath(f.path) })),
+        ignored: ignoredFolders(),
+        waiting: all(
+          "SELECT id,path,problem FROM files WHERE status='arriving' ORDER BY path",
+        ),
+        broken: all(
+          "SELECT id,path,problem,hash FROM files WHERE status='broken' ORDER BY path",
+        ),
+        skipped: all(
+          "SELECT id,path FROM files WHERE status='skipped' ORDER BY path",
+        ),
+        job,
         library: get("library"),
+        mode: get("mode") || "move",
         hasKey: !!get("key"),
       };
+    }
     case "search_tmdb":
       return search(a.query, a.tv);
     case "skip":
-      run("UPDATE files SET status='skipped' WHERE id=?", a.id);
+      run(
+        "UPDATE files SET status='skipped' WHERE id=? AND status IN ('pending','queued','arriving','broken')",
+        a.id,
+      );
+      return true;
+    case "restore":
+      restore(a.id);
+      return true;
+    case "ignore_folder":
+      ignore(a.folder);
+      return true;
+    case "unignore_folder":
+      unignore(a.folder);
       return true;
     case "match": {
-      const m = await details(a);
-      run("UPDATE files SET match=? WHERE id=?", JSON.stringify(m), a.id);
-      return m;
+      const { id: one, ids, ...choice } = a;
+      if (one) return choose(one, choice);
+      need(ids, "Choose a file.");
+      // Several episodes of one show: each keeps its own numbers.
+      const { season, episode, ...show } = choice;
+      let matched = 0;
+      for (const file of ids)
+        try {
+          await choose(file, show);
+          matched++;
+        } catch (e) {
+          if (!(e instanceof Missing)) throw e;
+        }
+      return { matched, unmatched: ids.length - matched };
     }
     case "custom":
     case "edit": {
@@ -203,8 +279,7 @@ export async function action(c: Context, name: string, raw: Row) {
         year: a.year,
       };
       if (a.image) m.poster = await upload(Buffer.from(a.image, "base64"));
-      if (name === "custom")
-        run("UPDATE files SET match=? WHERE id=?", JSON.stringify(m), a.id);
+      if (name === "custom") decide(a.id, m);
       else
         run(
           "UPDATE titles SET edits=json_patch(edits,?) WHERE id=?",
@@ -220,19 +295,31 @@ export async function action(c: Context, name: string, raw: Row) {
       run("UPDATE titles SET metadata=? WHERE id=?", JSON.stringify(m), a.id);
       return true;
     }
+    case "retry":
+      await retry(a.id, a.keepBoth);
+      return true;
+    case "fix_match": {
+      const { id: title, ...choice } = a;
+      return fixMatch(title, choice);
+    }
     case "reorganize":
-      return preview(a.versions, "move", true);
-    case "preview":
-      return preview(a.ids, a.mode);
+      return preview(a.versions);
     case "approve":
       return apply(a.plan);
     case "settings":
+      // The current folder may not exist yet. Only a new choice has to.
       need(
-        existsSync(safe(a.folder)) && statSync(safe(a.folder)).isDirectory(),
+        a.folder === get("library") ||
+          (existsSync(safe(a.folder)) &&
+            statSync(safe(a.folder)).isDirectory()),
         "Choose a mounted directory.",
       );
       set("library", a.folder);
-      if (a.key) set("key", box().seal(a.key));
+      if (a.mode) set("mode", a.mode);
+      if (a.key) {
+        set("key", box().seal(a.key));
+        enqueueMatch();
+      }
       return true;
     case "set_pin":
       run(
