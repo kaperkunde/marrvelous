@@ -1,4 +1,6 @@
 import { filenameParse } from "@ctrl/video-filename-parser";
+import { normalize } from "./text";
+export { normalize };
 
 /** What a file's name and folders say it is. Paths are relative to the mount. */
 export type Name = {
@@ -31,16 +33,6 @@ export const shelved = (path: string) =>
 export function seasonFolder(name: string) {
   const m = /^(?:season[ ._-]?(\d{1,3})|s(\d{1,2})|specials)$/i.exec(name);
   return m ? Number(m[1] || m[2] || 0) : null;
-}
-/** Titles that only differ in case, accents, punctuation or "&" are equal. */
-export function normalize(title: string) {
-  return title
-    .normalize("NFKD")
-    .replace(/\p{M}|['\u2019]/gu, "")
-    .toLowerCase()
-    .replace(/&/g, " and ")
-    .replace(/[^\p{L}\p{N}]+/gu, " ")
-    .trim();
 }
 const ids = /[[{](tmdb|tvdb|imdb)(?:id)?[-= ](tt\d+|\d+)[\]}]/gi;
 const generic = /^(movie|video|film|main|feature|title|disc ?\d*|vts.*|\d)$/i;

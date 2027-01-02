@@ -1,0 +1,255 @@
+/* Library home, grids, shows, seasons and search. */
+a:focus-visible {
+  outline: 3px solid var(--yellow);
+  outline-offset: 3px;
+  border-radius: 6px;
+}
+h1:focus {
+  outline: none;
+}
+.browse {
+  width: 100%;
+  padding: 0 0 60px;
+}
+.wide {
+  width: calc(100% - 2 * var(--page-margin));
+}
+.wide > input {
+  max-width: var(--column);
+}
+.browse a,
+.wide a,
+.path a {
+  text-decoration: none;
+}
+.browse a:hover,
+.wide a:hover,
+.path a:hover {
+  text-decoration: underline;
+}
+a.button {
+  display: inline-grid;
+  place-items: center;
+  min-height: 44px;
+  padding: 10px 20px;
+  border-radius: 22px;
+  background: var(--navy-control);
+  font-weight: 600;
+  text-decoration: none;
+}
+a.button:hover {
+  background: var(--navy-selected);
+  text-decoration: none;
+}
+.hero.low {
+  min-height: 46svh;
+}
+.hero .path + h1 {
+  margin-top: 0;
+}
+.path {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: 10px;
+  color: var(--text-on-art);
+}
+.path a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  font-weight: 600;
+}
+.heading {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 14px 0 4px;
+}
+.heading h2 {
+  margin: 0;
+}
+.heading a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+.posters,
+.grid,
+.list {
+  list-style: none;
+}
+.posters li,
+.grid li {
+  position: relative;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.posters li {
+  flex: 0 0 clamp(145px, 15vw, 230px);
+}
+.posters li > a,
+.grid li > a {
+  display: block;
+  font-weight: 600;
+}
+.poster b {
+  padding: 10px;
+}
+.poster img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.browse progress {
+  appearance: none;
+  border: 0;
+  background: #ffffff59;
+}
+.browse progress::-webkit-progress-bar {
+  background: #ffffff59;
+}
+.browse progress::-webkit-progress-value {
+  background: white;
+}
+.browse progress::-moz-progress-bar {
+  background: white;
+}
+.posters small:has(a) {
+  margin: -6px 0;
+}
+small a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+}
+.posters .resume {
+  position: absolute;
+  /* The corner of the poster, whatever the title below it takes. */
+  top: 8px;
+  right: 8px;
+  width: 44px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  padding: 0 0 0 3px;
+  border-radius: 50%;
+  background: white;
+  color: var(--navy);
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 28px 20px;
+  margin: 0 0 28px;
+  padding: 0;
+  scroll-margin-top: 76px;
+}
+/* One grid, although the letters are separate lists. */
+.wide:has(> .joined) {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 28px 20px;
+}
+.wide:has(> .joined) > :not(.joined) {
+  grid-column: 1 / -1;
+}
+.wide:has(> .joined) > h1 {
+  margin-bottom: 0;
+}
+.grid.joined {
+  display: contents;
+}
+/* Only what is near the screen is laid out and painted. */
+.grid:not(.joined) li,
+.results li {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 300px;
+}
+.results li {
+  contain-intrinsic-size: auto 100px;
+}
+.letters {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  display: flex;
+  overflow-x: auto;
+  margin: 0 calc(-1 * var(--page-margin)) 20px;
+  padding: 8px var(--page-margin);
+  background: var(--navy);
+  scrollbar-width: none;
+}
+.letters button {
+  flex: 1 0 44px;
+  padding: 0;
+  background: none;
+}
+.letters button:hover {
+  background: var(--navy-control);
+}
+.list {
+  max-width: var(--column);
+  margin: 0;
+  padding: 0;
+}
+.list li {
+  border-bottom: 1px solid var(--navy-control);
+}
+.list li > a {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-height: 64px;
+  padding: 10px 6px;
+}
+.list li > a:focus-visible {
+  outline-offset: -3px;
+}
+.list .number {
+  min-width: 2ch;
+  color: var(--text-muted);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.list .what {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.list small {
+  flex: none;
+  text-align: right;
+}
+.list .what progress {
+  display: block;
+  width: min(100%, 240px);
+  height: 4px;
+  margin-top: 8px;
+  accent-color: white;
+}
+.results .path {
+  padding: 0 6px 6px;
+  margin-top: -14px;
+  font: var(--caption);
+  color: var(--text-muted);
+}
+@media (max-width: 600px) {
+  .hero.low {
+    min-height: 42svh;
+  }
+  .grid,
+  .wide:has(> .joined) {
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 22px 14px;
+  }
+}
+.unseen {
+  position: absolute;
+  clip-path: inset(50%);
+}

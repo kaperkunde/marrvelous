@@ -1470,7 +1470,9 @@ async function rename(
 const identity = (m: Row) =>
   m.remote
     ? [m.kind, m.remote, m.season, m.episode].join(":")
-    : "custom:" + m.title + ":" + (m.year || "");
+    : ["custom", m.title, m.year || ""]
+        .concat(m.season != null ? [m.season, m.episode] : [])
+        .join(":");
 /** Puts a file in the library, with the captions found beside its origin. */
 async function catalogue(
   path: string,
