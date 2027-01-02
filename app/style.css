@@ -234,14 +234,6 @@ section {
   margin: -6px;
   scrollbar-width: thin;
 }
-.posters button {
-  flex: 0 0 clamp(145px, 15vw, 230px);
-  padding: 0;
-  text-align: left;
-  background: none;
-  align-self: start;
-  overflow-wrap: anywhere;
-}
 .poster {
   background: linear-gradient(145deg, #334f91, #152859) center/cover;
   aspect-ratio: 2/3;

@@ -64,7 +64,7 @@ Don't go below 16 px high. The letters are outlines based on Outfit Bold, so no 
 ## Layout
 
 - **Header:** mark, Library, Import, search. It sits over the artwork where there is any.
-- **Browsing:** artwork to the edges, text bottom left, posters in one row.
+- **Browsing:** artwork to the edges, text bottom left, posters in rows. **See all** opens a grid.
 - **Tasks:** one centered column, up to 1040 px.
 - **Details:** a centered sheet over the dimmed page, up to 560 px.
 - **Phones:** same order, stacked.
@@ -75,6 +75,8 @@ Don't go below 16 px high. The letters are outlines based on Outfit Bold, so no 
 - **Secondary button:** navy pill, 44 px high. White when chosen.
 - **Poster:** 2:3, 10 px corners, title below.
 - **Question row:** the question on the left, two answers on the right.
+- **List row:** a season or episode, its state on the right. The whole row is the link.
+- **Path:** show › season, above the title of an episode.
 - **Facts:** label left, value right, thin divider.
 - **Menu:** a check mark shows the choice.
 
@@ -101,6 +103,17 @@ A container sees only the folders it was given when it started. The web page can
 
 One mount also keeps Move instant: Linux can't rename a file from one mount to another, even on the same disk.
 
+## Browsing
+
+- **Home:** the featured title, then Continue watching, TV shows, Movies and Recently added. Featured is what you were watching, otherwise the newest film or show, never a loose episode. A show appears once per row. Empty rows and rows that only repeat another are left out.
+- **See all:** a poster grid in alphabetical order, ignoring "The", "A" and "An". Above 60 titles, letters jump through it.
+- **Show › season › episode:** each is a page with its own address, and every mention of one links to it. A show lists its seasons, a season its episodes. A show with one season lists its episodes directly. Files that are missing are not listed.
+- **Play** is one tap on a show, season or episode, and on each title in Continue watching. A show or season plays the episode in progress, then the next unwatched one, then the first. Specials come last and are never chosen for you, unless you were watching one or there is nothing else.
+- **Watched** is the last 5%, so credits don't count as unfinished.
+- **Search:** the show once, then films, then episodes that match by their own title.
+
+Shows are put together from their episodes, by TMDB id, or by title and year for custom ones. Nothing extra is stored, and no view asks TMDB for anything.
+
 ## Import
 
 After setup, administrators start imports manually. Choose a folder under the mounted data directory or rescan the whole directory. Show only unindexed files, including files added by other applications. V1 does not watch folders. **Ignore folder** drops a folder and its subfolders from this and later scans without touching files. Settings lists ignored folders.
@@ -118,7 +131,7 @@ Folder, naming and quality rules: [TRaSH Guides rules](../docs/trash-guides/READ
 
 Each library file keeps the evidence for its match and a fingerprint version. When an update improves matching, the library is rechecked from saved data, without moving anything; only matches now in doubt return to Import, and a person's choices never do. After an update, waiting files are matched again by themselves.\n\nAfter a scan, look up each new title once. Folder, file name, year (one off is fine), id, length and episode numbers are weighed together; part of a title is never enough. In a library folder the clearly best title is taken. Outside one a file moves only for the exact title, with a fitting length and the exact year, or without a year the only title of that name; anything else is one tap. A file inside a Movies or TV folder is never moved or renamed by an import. Failed lookups are retried later; a refused key waits for a new one. A show is settled once for all its episodes, and asked about in one row. Extras and files holding several episodes are never automatic, and the latter keep their names. Otherwise ask about the most likely one, with one tap to accept. For an uncertain match, show likely TMDB titles with years. Let the administrator search again, choose **Name it** or skip the file. Skipping leaves it untouched.
 
-**Name it** opens a form with a title, optional description, other editable metadata and an optional artwork upload. Show a placeholder until artwork is available. Custom entries need no TMDB record. Allow edits later from the title page. Keep user edits through rescans. Preview any resulting file changes separately before applying them.
+**Name it** opens a form with a title, optional description, other editable metadata and an optional artwork upload. Show a placeholder until artwork is available. Custom entries need no TMDB record. A file named as an episode keeps its season and episode numbers, so naming each one after the show keeps them together. Allow edits later from the title page. Keep user edits through rescans. Preview any resulting file changes separately before applying them.
 
 ## MCP
 
@@ -128,6 +141,7 @@ V1 includes a Model Context Protocol server. Every action available in the UI mu
 - Use the same application functions for both interfaces. Enforce permissions, mounted folder boundaries, validation and confirmation in those functions.
 - Let an administrator start a scan, check progress, list unresolved files in batches, inspect file facts, search TMDB, assign or correct matches, and create or edit custom entries including artwork.
 - Matching or naming a file imports it at once, as in the UI. Reorganizing files already in the library returns a plan that the assistant reviews and approves. If files or destinations change, it needs a fresh plan. Never overwrite or delete media.
+- Browse with `home`, `browse`, `show` and `search`. They give the same answers as the pages, for viewers and administrators.
 - Return per-file outcomes and outstanding questions so an assistant can continue a large import across calls.
 
 Test each UI action through MCP as well. For example, an administrator can use an assistant to sort a mixed folder, resolve ambiguous matches, name a home video and have it imported without human intervention after authorization. A viewer cannot apply those changes.
@@ -151,8 +165,12 @@ Use responsive layouts for desktop and mobile browsers, following PCP and the sh
 | --- | --- |
 | [Import](screens/import.html) | Only the questions (the picture predates this) |
 | [Confirm import](screens/confirm.html) | Earlier design, replaced by the Move or Copy setting |
-| [Library](screens/library.html) | One featured title, one row of posters |
-| [Title](screens/title.html) | Play, one sentence, audio, subtitles, quality |
+| [Library](screens/library.html) | One featured title, rows of posters (the picture shows one row) |
+| TV shows, Movies | Every title in a poster grid |
+| Show | Play, then its seasons |
+| Season | Play, then its episodes with progress |
+| Search | Shows, films, then episodes |
+| [Title](screens/title.html) | A film or episode: play, one sentence, audio, subtitles, quality |
 | [Quality](screens/quality.html) | Encoded resolution and file details |
 | [Player](screens/player.html) | Progress, pause, full screen, one menu |
 
@@ -168,7 +186,7 @@ The pages are static: links work, most buttons don't. The films are real. File d
 ## Still open
 
 - The install script and the folder picker.
-- TV show pages, search, first setup and phone layouts.
+- First setup.
 
 ## Metadata refresh
 

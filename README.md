@@ -16,6 +16,8 @@ Files already inside a Movies or TV folder are never moved or renamed by an impo
 
 A personal [TMDB key](https://www.themoviedb.org/settings/api) enables matching. Matching sends parsed titles to TMDB after each scan. Add it during setup or later in **Settings**, which also matches the files already waiting. Skip it for a local-only test and choose **Name it**. This product uses the TMDB API but is not endorsed or certified by TMDB.
 
+The library opens on what you were watching. **See all** lists every TV show or movie, a show lists its seasons, and a season its episodes. Each has its own address, so links, reload and the browser's Back button work.
+
 Use **Settings** to add viewers or administrators and set a PIN. Open the profile switcher to lock administrative controls. Connect an OAuth-capable MCP client at `/mcp`. Only authorize trusted clients. Consent grants full administrator access, including independently approving and executing file changes. The first-run owner must exist before OAuth authorization.
 
 Keep `/state` persistent and private. It holds accounts, the SQLite library, credentials, the encryption key and artwork. Back up this volume separately from the media. Finish setup privately before granting wider network access: whoever opens it first creates the administrator.

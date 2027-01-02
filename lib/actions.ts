@@ -33,9 +33,19 @@ import {
   ignoredFolders,
   wake,
 } from "./core/media";
-import { details, upload, search, Missing } from "./core/catalog";
+import { details, upload, search as searchTmdb, Missing } from "./core/catalog";
 import { known, streams } from "./core/stream";
 import { parsePath, showKey } from "./core/names";
+import {
+  brief,
+  find,
+  finished,
+  home,
+  movies,
+  nextEpisode,
+  showId,
+  shows,
+} from "./core/shows";
 import { existsSync, statSync } from "node:fs";
 const id = z.number().int().positive(),
   text = z.string().trim().min(1).max(200),
@@ -52,6 +62,14 @@ const metadata = {
 export const tools = {
   library: z.object({ query: z.string().optional(), profile: id.optional() }),
   streams: z.object({ version: id }),
+  home: z.object({ profile: id.optional() }),
+  browse: z.object({ kind: z.enum(["movie", "tv"]), profile: id.optional() }),
+  show: z.object({
+    show: text,
+    season: z.number().int().nonnegative().optional(),
+    profile: id.optional(),
+  }),
+  search: z.object({ query: text, profile: id.optional() }),
   progress: z.object({
     title: id,
     seconds: z.number().nonnegative(),
@@ -134,15 +152,20 @@ export function library(profile: number, q = "") {
     "SELECT t.*,p.seconds,p.total,p.updated FROM titles t LEFT JOIN progress p ON p.title=t.id AND p.profile=? ORDER BY t.id DESC",
     profile,
   )
-    .map((t) => ({
-      ...JSON.parse(t.metadata),
-      ...JSON.parse(t.edits),
-      id: t.id,
-      seconds: t.seconds,
-      total: t.total,
-      updated: t.updated,
-      versions: groups.get(t.id) || [],
-    }))
+    .map((t): Row => {
+      const watched = finished(t);
+      const title = {
+        ...JSON.parse(t.metadata),
+        ...JSON.parse(t.edits),
+        id: t.id,
+        seconds: watched ? 0 : t.seconds,
+        total: t.total,
+        updated: t.updated,
+        watched,
+        versions: groups.get(t.id) || [],
+      };
+      return { ...title, show: showId(title) };
+    })
     .filter((t) => t.title.toLowerCase().includes(q.toLowerCase()));
 }
 export async function action(c: Context, name: string, raw: Row) {
@@ -183,8 +206,57 @@ export async function action(c: Context, name: string, raw: Row) {
   need(profile, "Choose a profile.");
   if (name === "library") return library(profile, a.query);
   if (name === "streams") return streams(a.version);
+  if (name === "home") {
+    const { featured, rows } = home(library(profile));
+    return {
+      featured: featured && brief(featured),
+      rows: rows.map((r) => ({ ...r, cards: r.cards.map(brief) })),
+    };
+  }
+  if (name === "browse") {
+    const items = library(profile);
+    return (a.kind === "tv" ? shows(items) : movies(items)).map(brief);
+  }
+  if (name === "show") {
+    const items = library(profile);
+    const show = shows(items).find((s) => s.show === a.show);
+    need(show, "Unknown show.");
+    const seasons = show.seasons.filter(
+      (s) => a.season === undefined || s.season === a.season,
+    );
+    need(seasons.length, "Unknown season.");
+    return {
+      ...brief(show),
+      seasons: seasons.map((s) => ({
+        season: s.season,
+        play: s.play.id,
+        episodes: s.episodes.map((e) => ({
+          ...brief(e),
+          next: nextEpisode(items, e)?.id,
+        })),
+      })),
+    };
+  }
+  if (name === "search") {
+    const found = find(library(profile), a.query);
+    return {
+      shows: found.shows.map(brief),
+      movies: found.movies.map(brief),
+      episodes: found.episodes.map(brief),
+    };
+  }
   if (name === "progress") {
     need(one("SELECT id FROM titles WHERE id=?", a.title), "Unknown title.");
+    // The player saves 0 at the end. Without an earlier position it never began.
+    if (
+      !a.seconds &&
+      !one(
+        "SELECT title FROM progress WHERE profile=? AND title=?",
+        profile,
+        a.title,
+      )
+    )
+      return true;
     run(
       "INSERT OR REPLACE INTO progress VALUES(?,?,?,?,?)",
       profile,
@@ -257,7 +329,7 @@ export async function action(c: Context, name: string, raw: Row) {
       };
     }
     case "search_tmdb":
-      return search(a.query, a.tv);
+      return searchTmdb(a.query, a.tv);
     case "skip":
       run(
         "UPDATE files SET status='skipped' WHERE id=? AND status IN ('pending','queued','arriving','broken')",
@@ -300,8 +372,13 @@ export async function action(c: Context, name: string, raw: Row) {
         year: a.year,
       };
       if (a.image) m.poster = await upload(Buffer.from(a.image, "base64"));
-      if (name === "custom") decide(a.id, m);
-      else
+      if (name === "custom") {
+        // An episode keeps its numbers, so that it joins the show of that name.
+        const path = one("SELECT path FROM files WHERE id=?", a.id)?.path;
+        const { season, episode } = parsePath(path || "");
+        if (season !== null) Object.assign(m, { kind: "tv", season, episode });
+        decide(a.id, m);
+      } else
         run(
           "UPDATE titles SET edits=json_patch(edits,?) WHERE id=?",
           JSON.stringify(m),
