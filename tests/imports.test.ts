@@ -21,7 +21,8 @@ process.env.MEDIA_DIR = base + "/data";
 const { root, all, one, run } = await import("../lib/core/db");
 const { scan, pending, wake, ignore } = await import("../lib/core/media");
 (await import("../lib/core/media")).quiet.ms = 0;
-const { action } = await import("../lib/actions");
+const { action, library } = await import("../lib/actions");
+const { shows } = await import("../lib/core/shows");
 const admin = { owner: 1, profile: 1, key: "fixture", admin: true, pin: false };
 
 let made = 0;
@@ -128,6 +129,24 @@ test("an import cut short by a crash is finished, before or after unlinking", as
       1,
     );
   }
+});
+
+test("named episodes of one show keep their numbers and stay together", async () => {
+  for (const n of ["Garden.S02E01", "Garden.S02E02"])
+    await name((await add(n)).id, "Garden Diary");
+  assert.deepEqual(
+    shows(library(1)).map((s) => [
+      s.title,
+      s.seasons.map((x) => [x.season, x.episodes.map((e) => e.episode)]),
+    ]),
+    [["Garden Diary", [[2, [1, 2]]]]],
+  );
+  assert.ok(
+    existsSync(
+      root +
+        "/TV Shows/Garden Diary/Season 02/Garden Diary - S02E02 [90p][h264].mp4",
+    ),
+  );
 });
 
 test("a changed file and an ignored folder are not imported", async () => {

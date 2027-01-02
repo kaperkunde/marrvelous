@@ -56,7 +56,13 @@ async function identify(req: Request) {
 }
 const descriptions: Record<string, string> = {
   library: "Search local titles, playback history and versions.",
-  progress: "Save progress in seconds for a title.",
+  home: "Read the library home: the featured title and its rows. Each show appears once per row. play is the title ID to send to play.",
+  browse: "List all TV shows or all movies in alphabetical order.",
+  show: "List a show's seasons and episodes with progress and watched state, or one season. Use the show value from library, home, browse or search. play is the episode to continue with, next the episode after one.",
+  search:
+    "Search the local library: shows and movies by name, episodes by their own title.",
+  progress:
+    "Save progress in seconds for a title. Within the last 5% it counts as watched.",
   list_profiles: "List viewers and administrators.",
   play: "Send a play or pause request to a signed-in viewer.",
   list_folders:
@@ -115,6 +121,10 @@ export async function POST(req: Request) {
         annotations: {
           readOnlyHint: [
             "library",
+            "home",
+            "browse",
+            "show",
+            "search",
             "list_profiles",
             "imports",
             "list_folders",

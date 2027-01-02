@@ -1,6 +1,7 @@
 "use client";
 import {
   useEffect,
+  useLayoutEffect,
   useState,
   useRef,
   type FormEvent,
@@ -8,6 +9,17 @@ import {
 } from "react";
 import { Button } from "@kaperkunde/ui/button";
 import { oauthRedirectFrom } from "@kaperkunde/auth/forms";
+import { nextEpisode } from "../lib/core/shows";
+import {
+  Gone,
+  Grid,
+  Home,
+  Link,
+  Search,
+  ShowPage,
+  TitleHeading,
+} from "./browse";
+import { here, onLeave, open, restore, useRoute } from "./navigation";
 type Item = Record<string, any>;
 async function post(path: string, body: Item) {
   const r = await fetch(path, {
@@ -24,15 +36,6 @@ function api(name: string, a: Item = {}) {
 }
 function art(id: string) {
   return id ? "/api/file?art=" + id : "";
-}
-function caption(t: Item) {
-  return [
-    t.year,
-    t.season != null ? "S" + t.season + " · E" + t.episode : null,
-    t.subtitle,
-  ]
-    .filter(Boolean)
-    .join("   ·   ");
 }
 function parent(path: string) {
   return path.split("/").slice(0, -1).join("/");
@@ -171,13 +174,12 @@ function Form({
   );
 }
 export default function App() {
+  const route = useRoute(),
+    page = route.page;
   const [info, I] = useState<Item>(),
-    [page, P] = useState("library"),
     [data, D] = useState<Item[]>([]),
-    [title, T] = useState<Item>(),
     [panel, M] = useState(""),
     [error, E] = useState(""),
-    [query, Q] = useState(""),
     [imp, U] = useState<Item>({ files: [] }),
     [file, F] = useState<Item>({}),
     [kind, K] = useState("movie"),
@@ -188,6 +190,8 @@ export default function App() {
     [version, V] = useState<Item>(),
     [choices, C] = useState<Item[]>([]),
     [count, N] = useState(0);
+  const title =
+    page === "title" ? data.find((x) => x.id === route.title) : undefined;
   const video = useRef<HTMLVideoElement>(null),
     last = useRef(0);
   const c = info?.session;
@@ -198,12 +202,10 @@ export default function App() {
   }
   async function refresh() {
     const i = await api("status");
+    // Together, so that an address is never judged by an empty library.
+    if (i.session?.profile) D(await api("library"));
     I(i);
-    if (i.session?.profile) {
-      const rows = await api("library");
-      D(rows);
-      T((prev) => rows.find((x: Item) => x.id === prev?.id));
-    }
+    return i;
   }
   async function imports() {
     U(await api("imports"));
@@ -211,17 +213,47 @@ export default function App() {
   function go(where: string) {
     M("");
     E("");
-    P(where);
-    Q("");
+    open({ page: where });
     N(0);
     V(undefined);
-    T(undefined);
     if (["import", "settings"].includes(where)) imports().catch(fail);
     if (where === "library") refresh().catch(fail);
   }
+  /** A page opened by its address, or with the browser's buttons. */
+  function arrive(admin: boolean) {
+    if (!["import", "settings"].includes(here().page)) return;
+    if (admin) imports().catch(fail);
+    else open({ page: "library" }, true);
+  }
   useEffect(() => {
-    refresh().catch(fail);
+    refresh()
+      .then((i) => i.session?.profile && arrive(i.session.admin))
+      .catch(fail);
   }, []);
+  useEffect(() => {
+    onLeave(() => {
+      if (video.current) save(video.current);
+      close();
+      E("");
+      refresh()
+        .then((i) => arrive(i.session?.admin))
+        .catch(fail);
+    });
+  });
+  const ready = !!info;
+  useLayoutEffect(() => {
+    if (!ready) return;
+    restore();
+    const heading = document.querySelector("h1");
+    if (page !== "search") {
+      heading?.setAttribute("tabindex", "-1");
+      heading?.focus({ preventScroll: true });
+    }
+    document.title =
+      page !== "library" && heading
+        ? heading.textContent + " · Marrvelous"
+        : "Marrvelous";
+  }, [ready, page, route.title, route.show, route.season, route.kind]);
   const working =
     ["queued", "running"].includes(imp.job?.status) ||
     imp.files.some((f: Item) => f.status !== "pending") ||
@@ -260,9 +292,11 @@ export default function App() {
     }, 1000);
     return () => clearTimeout(timer);
   }, [count, choices]);
+  function openTitle(t: Item) {
+    open({ page: "title", title: t.id });
+  }
   function start(t: Item) {
-    T(t);
-    P("title");
+    openTitle(t);
     E("");
     const list = t.versions
       .filter(playable)
@@ -443,8 +477,10 @@ export default function App() {
               onClick={async () => {
                 try {
                   await api("select", { id: p.id });
-                  await refresh();
-                  P("library");
+                  const i = await refresh();
+                  // Otherwise the address that was asked for.
+                  if (page === "profiles") open({ page: "library" }, true);
+                  else arrive(i.session.admin);
                 } catch (e) {
                   fail(e);
                 }
@@ -526,14 +562,8 @@ export default function App() {
     }
     go(where);
   };
+  const next = title && nextEpisode(data, title);
   const show = panel || (oauth && !c.admin);
-  const filtered = data.filter((t) =>
-    t.title.toLowerCase().includes(query.toLowerCase()),
-  );
-  const recent = filtered
-    .filter((t) => t.seconds > 0)
-    .sort((a, b) => b.updated - a.updated);
-  const hero = title || recent[0] || filtered[0];
   const questions = grouped(
     imp.files.filter((f: Item) => f.status === "pending"),
   );
@@ -549,40 +579,6 @@ export default function App() {
     !imp.waiting?.length &&
     !imp.broken?.length &&
     !imp.unsure?.length;
-  function openTitle(t: Item) {
-    P("title");
-    T(t);
-    Q("");
-    window.scrollTo(0, 0);
-  }
-  function posters(rows: Item[], label: string) {
-    return (
-      rows.length > 0 && (
-        <section>
-          <h2>{label}</h2>
-          <div className="posters">
-            {rows.map((t) => (
-              <button key={t.id} onClick={() => openTitle(t)}>
-                <div
-                  className="poster"
-                  style={{
-                    backgroundImage: t.poster
-                      ? "url(" + art(t.poster) + ")"
-                      : undefined,
-                  }}
-                >
-                  {!t.poster && <b>{t.title}</b>}
-                  {!!t.seconds && <progress value={t.seconds} max={t.total} />}
-                </div>
-                {t.title}
-                <small>{caption(t)}</small>
-              </button>
-            ))}
-          </div>
-        </section>
-      )
-    );
-  }
   async function pick(path: string) {
     R(await api("list_folders", { folder: path }));
     L(path);
@@ -600,15 +596,16 @@ export default function App() {
         // Several episodes of a show keep their own numbers.
         for (const x of which.fix) {
           const own = which.fix.length > 1 ? x : { season, episode };
-          kept += (
-            await api("fix_match", {
-              id: x.id,
-              remote,
-              kind,
-              season: own.season ?? undefined,
-              episode: own.episode ?? undefined,
-            })
-          ).kept;
+          const fixed = await api("fix_match", {
+            id: x.id,
+            remote,
+            kind,
+            season: own.season ?? undefined,
+            episode: own.episode ?? undefined,
+          });
+          kept += fixed.kept;
+          // It may have joined a title that was already there.
+          if (page === "title") open({ page, title: fixed.title }, true);
         }
         await done();
         if (kept) E("Match fixed. A file kept its old name.");
@@ -670,34 +667,52 @@ export default function App() {
           {info.profiles.find((p: Item) => p.id === c.profile)?.name[0]}
         </button>
       </header>
-      {page === "search" && (
-        <main>
-          <input
-            autoFocus
-            type="search"
-            value={query}
-            onChange={(e) => Q(e.target.value)}
-            placeholder="Search your library"
-          />
-          {posters(filtered, filtered.length ? "Results" : "")}
-          {!filtered.length && <p>No results</p>}
-        </main>
+      {page === "search" && <Search items={data} query={route.query || ""} />}
+      {page === "browse" && <Grid items={data} kind={route.kind!} />}
+      {page === "show" && (
+        <ShowPage
+          items={data}
+          id={route.show!}
+          season={route.season}
+          start={start}
+        />
       )}
-      {["library", "title"].includes(page) &&
-        (hero ? (
+      {page === "library" && (
+        <Home
+          items={data}
+          start={start}
+          empty={
+            <main className="center">
+              {logo}
+              <h1>Your library</h1>
+              {c.owner === c.profile ? (
+                <button
+                  className="primary"
+                  onClick={() => admin("import").catch(fail)}
+                >
+                  Import
+                </button>
+              ) : (
+                <p>No titles yet</p>
+              )}
+            </main>
+          }
+        />
+      )}
+      {page === "title" &&
+        (title ? (
           <>
             <div
               className="hero"
               style={{
                 backgroundImage:
                   "linear-gradient(0deg,#0b1b45,transparent 58%),linear-gradient(90deg,rgba(5,15,45,.95),transparent),url(" +
-                  art(hero.backdrop || hero.poster) +
+                  art(title.backdrop || title.poster) +
                   ")",
               }}
             >
               <div>
-                <small>{caption(hero)}</small>
-                <h1>{hero.title}</h1>
+                <TitleHeading item={title} items={data} />
                 {title && (
                   <>
                     <p>{title.description}</p>
@@ -718,12 +733,9 @@ export default function App() {
                   </>
                 )}
                 <div className="row">
-                  <button className="primary" onClick={() => start(hero)}>
-                    ▶　{hero.seconds ? "Resume" : "Play"}
+                  <button className="primary" onClick={() => start(title)}>
+                    ▶　{title.seconds ? "Resume" : "Play"}
                   </button>
-                  {!title && (
-                    <button onClick={() => openTitle(hero)}>Details</button>
-                  )}
                   {title && (
                     <button
                       onClick={() => {
@@ -734,70 +746,23 @@ export default function App() {
                       Quality
                     </button>
                   )}
-                  {title?.kind === "tv" &&
-                    data
-                      .filter(
-                        (t) =>
-                          t.kind === "tv" &&
-                          t.remote === title.remote &&
-                          (t.season > title.season ||
-                            (t.season === title.season &&
-                              t.episode > title.episode)),
-                      )
-                      .sort(
-                        (a, b) => a.season - b.season || a.episode - b.episode,
-                      )
-                      .slice(0, 1)
-                      .map((next) => (
-                        <button key={next.id} onClick={() => openTitle(next)}>
-                          Next episode
-                        </button>
-                      ))}
+                  {next && (
+                    <Link
+                      className="button"
+                      to={{ page: "title", title: next.id }}
+                    >
+                      Next episode
+                    </Link>
+                  )}
                   {title && c.admin && (
                     <button onClick={() => M("edit")}>Edit</button>
                   )}
                 </div>
               </div>
             </div>
-            {!title ? (
-              <>
-                {posters(recent, "Continue watching")}
-                {posters(
-                  data.filter(
-                    (x, i) =>
-                      x.kind !== "tv" ||
-                      data.findIndex(
-                        (y) => y.remote === x.remote && y.kind === "tv",
-                      ) === i,
-                  ),
-                  "Recently added",
-                )}
-              </>
-            ) : (
-              title.kind === "tv" &&
-              posters(
-                data
-                  .filter((x) => x.kind === "tv" && x.remote === title.remote)
-                  .sort((a, b) => a.season - b.season || a.episode - b.episode),
-                "Episodes",
-              )
-            )}
           </>
         ) : (
-          <main className="center">
-            {logo}
-            <h1>Your library</h1>
-            {c.owner === c.profile ? (
-              <button
-                className="primary"
-                onClick={() => admin("import").catch(fail)}
-              >
-                Import
-              </button>
-            ) : (
-              <p>No titles yet</p>
-            )}
-          </main>
+          <Gone />
         ))}
       {page === "import" && (
         <main>
@@ -1417,7 +1382,10 @@ export default function App() {
                 <input
                   required
                   name="title"
-                  defaultValue={target?.title}
+                  defaultValue={
+                    target?.title ??
+                    (file.guess?.season != null ? file.guess.title : undefined)
+                  }
                   placeholder="Title"
                 />
                 <input
