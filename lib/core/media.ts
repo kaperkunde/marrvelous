@@ -421,6 +421,9 @@ async function replaced(file: string) {
     run("UPDATE files SET stamp=? WHERE id=?", now, row.id);
     return false;
   }
+  // A person turned this name down once, so only a person may import it. Kept
+  // apart from the entry, which can be dropped and listed again.
+  run("INSERT OR IGNORE INTO asks VALUES(?)", file);
   run("DELETE FROM files WHERE id=?", row.id);
   return true;
 }
@@ -448,6 +451,11 @@ const unlooked =
   "SELECT id,path FROM files WHERE status='pending' AND match='null' AND looked=0";
 /** Takes a decision on a waiting file. Its import starts at once, and once. */
 export function decide(id: number, match: Row, auto = false) {
+  if (
+    auto &&
+    one("SELECT path FROM asks JOIN files USING(path) WHERE files.id=?", id)
+  )
+    return;
   run(
     "UPDATE files SET match=?,status='queued',problem=NULL,auto=? WHERE id=? AND status='pending'",
     JSON.stringify(match),
@@ -618,6 +626,7 @@ async function importFile(f: Row) {
     dest !== f.path,
   );
   if (mode === "move" && dest !== f.path) release(f.path, dest, f.stamp);
+  run("DELETE FROM asks WHERE path=?", f.path);
   run("DELETE FROM files WHERE id=?", f.id);
   if (move) finished(move.id);
 }

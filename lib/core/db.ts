@@ -29,6 +29,7 @@ export function db() {
  CREATE TABLE IF NOT EXISTS cache(k TEXT PRIMARY KEY,data TEXT,expires INTEGER);
  CREATE TABLE IF NOT EXISTS ignored(folder TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS moves(id INTEGER PRIMARY KEY,file INTEGER,source TEXT,dest TEXT,mode TEXT,at INTEGER,done INTEGER);
+ CREATE TABLE IF NOT EXISTS asks(path TEXT PRIMARY KEY);
  CREATE TABLE IF NOT EXISTS commands(profile INTEGER PRIMARY KEY,body TEXT);
  `);
   // Columns added since the first release.

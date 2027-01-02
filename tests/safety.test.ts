@@ -295,3 +295,50 @@ test("a skipped file can come back, and other content is a new file", async () =
   await scanned();
   assert.ok(back());
 });
+
+test("a skipped file with new content is only ever a question", async () => {
+  quiet(0);
+  mkdirSync(root + "/Again", { recursive: true });
+  execFileSync("ffmpeg", [
+    ...["-v", "error", "-f", "lavfi", "-i", "testsrc=s=160x90:r=5:d=300"],
+    ...["-c:v", "libx264", base + "/done.mkv"],
+  ]);
+  const done = readFileSync(base + "/done.mkv");
+  // Skipped while broken, then the downloads finish: one before a TMDB key.
+  const paths = ["Again/Arrival 2016.mkv", "Again/Whole 2004.mkv"];
+  const arrive = async (path: string, key: string) => {
+    writeFileSync(root + "/" + path, done.subarray(0, done.length >> 1));
+    set("key", "");
+    await scanned();
+    const { id } = one("SELECT id FROM files WHERE path='" + path + "'")!;
+    await action(admin, "skip", { id });
+    writeFileSync(root + "/" + path, Buffer.concat([done, Buffer.from(path)]));
+    set("key", key);
+    await scanned();
+  };
+  await arrive(paths[0], "");
+  await arrive(paths[1], box().seal("fixture"));
+  set("key", box().seal("fixture"));
+  media.enqueueMatch();
+  await settled(one);
+  // Further rescans, touching, waiting and a dropped entry change nothing.
+  await scanned();
+  quiet(2000);
+  for (const path of paths) utimesSync(root + "/" + path, 1, 1);
+  await scanned();
+  await delay(2100);
+  quiet(0);
+  await scanned();
+  media.ignore("Again");
+  media.unignore("Again");
+  await scanned();
+  stays(...paths);
+  const asked = media.pending().filter((f) => f.path.startsWith("Again/"));
+  assert.equal(asked.length, 2);
+  for (const f of asked) assert.ok(f.candidates.length, "one tap away");
+  // One tap imports it.
+  const { id } = asked.find((f) => f.path === paths[1])!;
+  await action(admin, "match", { id, remote: 82, kind: "movie" });
+  await settled(one);
+  assert.ok(!here(paths[1]));
+});
