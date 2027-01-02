@@ -45,6 +45,13 @@ export function db() {
     ["files", "trusted", "TEXT"],
     // Everything indexed before files could stay in place was put there here.
     ["locations", "placed", "INTEGER DEFAULT 1"],
+    // The fingerprint behind a match: its version, the evidence, who decided
+    // ('matcher' or 'person'), and why it is in doubt after a recheck.
+    ["locations", "version", "INTEGER DEFAULT 0"],
+    ["locations", "evidence", "TEXT"],
+    ["locations", "decider", "TEXT"],
+    ["locations", "doubt", "TEXT"],
+    ["locations", "suggestion", "TEXT"],
   ])
     if (
       !connection

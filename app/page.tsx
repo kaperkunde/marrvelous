@@ -45,15 +45,21 @@ function named(m: Item) {
     .filter(Boolean)
     .join("   ·   ");
 }
-/** Unsure episodes of one show share a row, so one answer settles them. */
+/** Episodes of one show share a row, so one answer settles them. */
 function grouped(files: Item[]) {
   const groups = new Map<string, Item[]>();
   for (const f of files) {
-    const show = !f.match && f.guess.season != null && f.candidates[0];
-    const key = show ? "show " + show.remote : "file " + f.id;
+    const key = f.show ? "show " + f.show + (f.problem || "") : "file " + f.id;
     groups.set(key, [...(groups.get(key) || []), f]);
   }
   return [...groups.values()];
+}
+function seasons(files: Item[]) {
+  const all = [...new Set<number>(files.map((f) => f.guess.season))].sort(
+    (a, b) => a - b,
+  );
+  const last = all.pop();
+  return "Season " + (all.length ? all.join(", ") + " and " : "") + last;
 }
 function common(files: Item[]) {
   let folder = parent(files[0].path);
@@ -532,13 +538,17 @@ export default function App() {
     imp.files.filter((f: Item) => f.status === "pending"),
   );
   const busy = imp.files.filter((f: Item) => f.status !== "pending");
-  const asked = questions.length + (imp.broken?.length || 0);
+  const doubted = grouped(
+    (imp.unsure || []).map((f: Item) => ({ ...f, status: "pending" })),
+  );
+  const asked = questions.length + doubted.length + (imp.broken?.length || 0);
   const unscanned =
     imp.library != null &&
     !imp.job &&
     !imp.files.length &&
     !imp.waiting?.length &&
-    !imp.broken?.length;
+    !imp.broken?.length &&
+    !imp.unsure?.length;
   function openTitle(t: Item) {
     P("title");
     T(t);
@@ -585,18 +595,24 @@ export default function App() {
   function match(m: Item, which: Item) {
     const { remote, kind, season, episode } = m;
     if (which.fix)
-      return api("fix_match", {
-        id: which.fix,
-        remote,
-        kind,
-        season,
-        episode,
-      })
-        .then(async (r) => {
-          await done();
-          if (r.kept) E("Match fixed. A file kept its old name.");
-        })
-        .catch(fail);
+      return (async () => {
+        let kept = 0;
+        // Several episodes of a show keep their own numbers.
+        for (const x of which.fix) {
+          const own = which.fix.length > 1 ? x : { season, episode };
+          kept += (
+            await api("fix_match", {
+              id: x.id,
+              remote,
+              kind,
+              season: own.season ?? undefined,
+              episode: own.episode ?? undefined,
+            })
+          ).kept;
+        }
+        await done();
+        if (kept) E("Match fixed. A file kept its old name.");
+      })().catch(fail);
     return api("match", {
       remote,
       kind,
@@ -608,7 +624,7 @@ export default function App() {
   }
   function fix(t: Item) {
     F({
-      fix: t.id,
+      fix: [{ id: t.id }],
       match: t,
       guess: { title: t.title, season: t.season, episode: t.episode },
     });
@@ -810,22 +826,99 @@ export default function App() {
           {imp.job && (
             <p>
               {["running", "queued"].includes(imp.job.status)
-                ? imp.job.kind === "match"
-                  ? "Matching…"
-                  : "Scanning…"
+                ? imp.job.kind === "scan"
+                  ? "Scanning…"
+                  : "Matching…"
                 : imp.job.status === "failed"
-                  ? imp.job.kind === "match"
+                  ? imp.job.kind !== "scan"
                     ? "Matching failed. Check your TMDB key."
                     : "Scan failed. Check your mount."
-                  : imp.job.kind === "match"
-                    ? "Matching complete"
-                    : "Scan complete"}
+                  : imp.job.kind === "scan"
+                    ? "Scan complete"
+                    : "Matching complete"}
               {imp.job.errors ? " · " + imp.job.errors + " unreadable" : ""}
             </p>
           )}
           {!imp.hasKey && !unscanned && (
             <button onClick={() => go("settings")}>Add TMDB key</button>
           )}
+          {doubted.map((group) => {
+            const f = group[0],
+              many = group.length > 1;
+            const other =
+              f.suggestion && f.suggestion.remote !== f.current.remote;
+            const fixes = group.map((x) => ({
+              id: x.id,
+              season: x.guess.season,
+              episode: x.guess.episode,
+            }));
+            return (
+              <div className="line" key={"unsure " + f.id}>
+                <div className="what">
+                  <strong>
+                    {named({
+                      ...f.current,
+                      ...(many ? { season: undefined } : {}),
+                    })}
+                  </strong>
+                  <p role="alert">
+                    {f.problem}
+                    {other &&
+                      " Is it " +
+                        named({ ...f.suggestion, season: undefined }) +
+                        "?"}
+                  </p>
+                  <small>
+                    {many
+                      ? group.length + " episodes · " + seasons(group)
+                      : f.path}
+                  </small>
+                </div>
+                <div className="row">
+                  {other && (
+                    <button
+                      className="primary"
+                      onClick={() =>
+                        match(
+                          {
+                            ...f.suggestion,
+                            season: f.guess.season ?? undefined,
+                            episode: f.guess.episode ?? undefined,
+                          },
+                          { fix: fixes },
+                        )
+                      }
+                    >
+                      Yes
+                    </button>
+                  )}
+                  <button
+                    onClick={async () => {
+                      try {
+                        for (const x of group)
+                          await api("keep_match", { id: x.id });
+                        await imports();
+                      } catch (e) {
+                        fail(e);
+                      }
+                    }}
+                  >
+                    Keep
+                  </button>
+                  <button
+                    onClick={() => {
+                      F({ fix: fixes, guess: f.guess });
+                      H(f.suggestion ? [f.suggestion] : []);
+                      K(f.current.kind || "movie");
+                      M("match");
+                    }}
+                  >
+                    Change
+                  </button>
+                </div>
+              </div>
+            );
+          })}
           {imp.broken?.map((f: Item) => (
             <div className="line" key={f.id}>
               <div className="what">
@@ -898,7 +991,8 @@ export default function App() {
             const f = group[0],
               many = group.length > 1,
               ids = group.map((x) => x.id),
-              best = f.match || f.candidates[0];
+              known = group.find((x) => x.match || x.candidates[0]) || f,
+              best = known.match || known.candidates[0];
             return (
               <div className="line" key={f.id}>
                 {f.match?.poster && (
@@ -911,12 +1005,14 @@ export default function App() {
                           ...best,
                           ...(many ? { season: undefined } : {}),
                         }) + (f.problem ? "" : "?")
-                      : f.path.split("/").pop()}
+                      : many
+                        ? f.guess.title
+                        : f.path.split("/").pop()}
                   </strong>
                   {f.problem && <p role="alert">{f.problem}</p>}
                   <small>
                     {many
-                      ? group.length + " episodes · " + common(group)
+                      ? group.length + " episodes · " + seasons(group)
                       : f.path + " · " + quality(f.facts)}
                     {f.guess.several ? " · Several episodes" : ""}
                   </small>
@@ -926,7 +1022,7 @@ export default function App() {
                     <button
                       className="primary"
                       onClick={() =>
-                        f.match
+                        f.match && !many
                           ? api("retry", {
                               id: f.id,
                               keepBoth: f.problem?.startsWith("A different"),
@@ -946,7 +1042,7 @@ export default function App() {
                   <button
                     onClick={() => {
                       F({ ...f, ids: many ? ids : undefined });
-                      H(f.candidates);
+                      H(known.candidates);
                       K(
                         f.match?.kind ||
                           (f.guess.season != null ? "tv" : "movie"),
@@ -1060,6 +1156,28 @@ export default function App() {
                   >
                     Bring back
                   </button>
+                </div>
+              ))}
+            </>
+          )}
+          {!!imp.aside?.length && (
+            <>
+              <h2>Left alone</h2>
+              {imp.aside.map((f: Item) => (
+                <div className="line" key={f.id}>
+                  <div className="what">
+                    /data/{f.path}
+                    <small>{f.status === "copy" ? "Copy" : "Extra"}</small>
+                  </div>
+                  {f.status === "extra" && (
+                    <button
+                      onClick={() =>
+                        api("restore", { id: f.id }).then(imports).catch(fail)
+                      }
+                    >
+                      Bring back
+                    </button>
+                  )}
                 </div>
               ))}
             </>

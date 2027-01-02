@@ -19,6 +19,8 @@ import {
   decide,
   retry,
   fixMatch,
+  keepMatch,
+  unsure,
   pending,
   safe,
   folders,
@@ -32,7 +34,7 @@ import {
   wake,
 } from "./core/media";
 import { details, upload, search, Missing } from "./core/catalog";
-import { parsePath } from "./core/names";
+import { parsePath, showKey } from "./core/names";
 import { existsSync, statSync } from "node:fs";
 const id = z.number().int().positive(),
   text = z.string().trim().min(1).max(200),
@@ -85,6 +87,7 @@ export const tools = {
   refresh: z.object({ id }),
   skip: z.object({ id }),
   restore: z.object({ id }),
+  keep_match: z.object({ id }),
   ignore_folder: z.object({ folder }),
   unignore_folder: z.object({ folder }),
   reorganize: z.object({ versions: z.array(id).min(1) }),
@@ -221,8 +224,18 @@ export async function action(c: Context, name: string, raw: Row) {
               f.match ||
               f.problem,
           )
-          .map((f) => ({ ...f, guess: parsePath(f.path) })),
+          .map((f) => {
+            const guess = parsePath(f.path);
+            // Episodes that share this are one question.
+            const show =
+              guess.season === null ? undefined : showKey(f.path, guess);
+            return { ...f, guess, show };
+          }),
         ignored: ignoredFolders(),
+        unsure: unsure(),
+        aside: all(
+          "SELECT id,path,status FROM files WHERE status IN ('extra','copy') ORDER BY path",
+        ),
         waiting: all(
           "SELECT id,path,problem FROM files WHERE status='arriving' ORDER BY path",
         ),
@@ -245,6 +258,9 @@ export async function action(c: Context, name: string, raw: Row) {
         "UPDATE files SET status='skipped' WHERE id=? AND status IN ('pending','queued','arriving','broken')",
         a.id,
       );
+      return true;
+    case "keep_match":
+      keepMatch(a.id);
       return true;
     case "restore":
       restore(a.id);

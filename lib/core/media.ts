@@ -30,8 +30,26 @@ import {
   Problem,
   type Row,
 } from "./db";
-import { search, details, byId, Missing, Unauthorized } from "./catalog";
-import { parsePath, normalize, folderTypes, seasonFolder } from "./names";
+import {
+  search,
+  details,
+  byId,
+  lookup,
+  savedFirst,
+  Missing,
+  Unauthorized,
+} from "./catalog";
+import {
+  parsePath,
+  folderTypes,
+  seasonFolder,
+  closeTitle,
+  discFile,
+  shelved,
+  showKey,
+  normalize,
+  type Name,
+} from "./names";
 export function safe(path: string) {
   const abs = resolve(root, path);
   need(
@@ -79,42 +97,110 @@ export function mediaFolders() {
     : { library: "Media", scan: [] };
 }
 /**
- * Setup used to scan everything mounted. Drops the untouched entries that only
- * that scan can have found outside the media folder. Files are left alone.
+ * The version of the fingerprint: how a file is matched to a title. Raise it
+ * when matching improves. Waiting entries then get another go, and the library
+ * is checked again. Only names, folders, length and provider data go into it
+ * so far; evidence has room for a fingerprint of the picture or sound.
  */
-function tidy() {
-  if (get("tidied")) return;
+export const fingerprint = { version: 1, batch: 20 };
+/**
+ * Setup used to scan everything mounted. Drops the entries that only that scan
+ * can have found outside the media folder. Files, skips and names given by hand
+ * are left alone.
+ */
+function dropOutside() {
+  // Setup saved the library folder in the same step as it queued that scan.
   const first = one(
     "SELECT status FROM jobs WHERE id=1 AND folder='' AND kind='scan'",
   );
+  if (!first || !one("SELECT k FROM settings WHERE k='library'")) return [];
+  const scanned = mediaFolders().scan;
+  const kept = [
+    ...scanned,
+    ...(get("library") ? [get("library")] : []),
+    ...all("SELECT folder FROM jobs WHERE id>1 AND kind='scan'").map(
+      (j) => j.folder,
+    ),
+  ];
+  for (const f of all("SELECT id,path,match FROM files WHERE status='pending'"))
+    if (
+      !kept.some((k) => within(f.path, k)) &&
+      (f.match === "null" || JSON.parse(f.match).remote)
+    )
+      run("DELETE FROM files WHERE id=?", f.id);
+  if (!["queued", "running"].includes(first.status)) return [];
+  run("UPDATE jobs SET status='done' WHERE id=1");
+  return scanned;
+}
+/** Whether a match made earlier says what the path says. */
+function agrees(match: Row, name: Name) {
+  return (
+    closeTitle(match.title, name.title) &&
+    (!name.year || Math.abs(Number(match.year) - Number(name.year)) <= 1) &&
+    (name.season === null
+      ? match.kind === "movie"
+      : match.season === name.season && match.episode === name.episode)
+  );
+}
+/**
+ * After an update, takes the waiting entries through the current matching
+ * without anyone asking. Only local entries: nothing saved is refreshed.
+ */
+function upgrade() {
+  if (Number(get("matcher")) >= fingerprint.version) return;
+  if (Number(get("prepared")) >= fingerprint.version) {
+    // Done only once every waiting entry has really been looked up.
+    if (!one(unlooked)) set("matcher", String(fingerprint.version));
+    return;
+  }
   let resume: string[] = [];
-  // Setup saved the library folder in the same step as it queued that scan.
-  if (first && one("SELECT k FROM settings WHERE k='library'")) {
-    let scanned: string[];
+  if (!get("prepared"))
     try {
-      scanned = mediaFolders().scan;
+      resume = dropOutside();
     } catch {
       return; // Try again once the mount is back.
     }
-    const kept = [
-      ...scanned,
-      ...(get("library") ? [get("library")] : []),
-      ...all("SELECT folder FROM jobs WHERE id>1 AND kind='scan'").map(
-        (j) => j.folder,
-      ),
-    ];
-    for (const f of all(
-      "SELECT id,path FROM files WHERE status='pending' AND match='null'",
-    ))
-      if (!kept.some((k) => within(f.path, k)))
-        run("DELETE FROM files WHERE id=?", f.id);
-    if (["queued", "running"].includes(first.status)) {
-      run("UPDATE jobs SET status='done' WHERE id=1");
-      resume = scanned;
+  const sorted: [number, Row, boolean][] = [];
+  for (const f of all(
+    "SELECT * FROM files WHERE status='pending' AND problem IS NULL AND (match='null' OR (looked=0 AND auto=0))",
+  )) {
+    let now: string;
+    try {
+      now = stamp(safe(f.path));
+    } catch {
+      continue;
     }
+    // A new container can number the disk differently. Size and time tell.
+    const same = (s: string) => s.split(":").slice(2).join(":");
+    if (now !== f.stamp) {
+      if (same(now) !== same(f.stamp)) {
+        run(
+          "UPDATE files SET status='arriving',match='null',claimed=0 WHERE id=?",
+          f.id,
+        );
+        continue;
+      }
+      run("UPDATE files SET stamp=? WHERE id=?", now, f.id);
+    }
+    const match = JSON.parse(f.match),
+      name = parsePath(f.path);
+    if (match && !match.remote) {
+      run("UPDATE files SET looked=1 WHERE id=?", f.id); // Named by hand.
+      continue;
+    }
+    if (match && shelved(f.path) && !name.several && agrees(match, name))
+      sorted.push([f.id, match, true]);
+    else
+      run(
+        "UPDATE files SET match='null',candidates='[]',looked=0 WHERE id=?",
+        f.id,
+      );
   }
-  set("tidied", "1");
+  hideCopies();
+  for (const args of sorted) decide(...args);
+  set("prepared", String(fingerprint.version));
   resume.forEach(enqueue);
+  enqueueMatch();
 }
 /** Whole folder names only, so Home never covers Home Movies. "" is the root. */
 const within = (path: string, folder: string) =>
@@ -334,7 +420,9 @@ async function admit(file: string) {
     now?.stamp ?? (status === "broken" ? seen : ""),
     now?.hash ?? "",
     chosen ? old.match : "null",
-    status,
+    status === "pending" && copied({ path: file, hash: now!.hash })
+      ? "copy"
+      : status,
     old?.candidates || "[]",
     chosen ? 1 : 0,
     old?.keep_both || 0,
@@ -393,10 +481,13 @@ function admitWaiting() {
 /** Brings a skipped file back, or uses one that failed a check anyway. */
 export function restore(id: number) {
   const f = one(
-    "SELECT path,status FROM files WHERE id=? AND status IN ('skipped','broken')",
+    "SELECT path,status FROM files WHERE id=? AND status IN ('skipped','broken','extra')",
     id,
   );
   if (!f) return;
+  // An extra brought back is a question for a person.
+  if (f.status === "extra")
+    return void run("UPDATE files SET status='pending' WHERE id=?", id);
   run(
     "UPDATE files SET status='arriving',claimed=0,trusted=? WHERE id=?",
     f.status === "broken" ? stamp(safe(f.path)) : null,
@@ -427,10 +518,42 @@ async function replaced(file: string) {
   run("DELETE FROM files WHERE id=?", row.id);
   return true;
 }
+/**
+ * Whether the same bytes are already in the library, or in a sorted folder
+ * while this file is not in one. Such a file is left where it is, unasked.
+ */
+function copied(f: Row) {
+  const there = (path: string) => existsSync(root + "/" + path);
+  return (
+    !!f.hash &&
+    (all(
+      "SELECT path FROM locations WHERE hash=? AND path!=?",
+      f.hash,
+      f.path,
+    ).some((o) => there(o.path)) ||
+      (!shelved(f.path) &&
+        all(
+          "SELECT path FROM files WHERE hash=? AND path!=? AND status!='copy'",
+          f.hash,
+          f.path,
+        ).some((o) => shelved(o.path) && there(o.path))))
+  );
+}
+function hideCopies() {
+  for (const f of all("SELECT id,path,hash FROM files WHERE status='pending'"))
+    if (copied(f)) run("UPDATE files SET status='copy' WHERE id=?", f.id);
+}
 export async function scan(folder: string, id: number) {
   for await (const file of walk(folder)) {
     try {
       if (ignored(file) || known(file) || !(await replaced(file))) continue;
+      const copy = one(
+        "SELECT id,path,hash FROM files WHERE path=? AND status='copy'",
+        file,
+      );
+      // The other one is gone, so this one counts again.
+      if (copy && !copied(copy))
+        run("UPDATE files SET status='pending',looked=0 WHERE id=?", copy.id);
       if (
         one(
           "SELECT id FROM files WHERE path=? AND stamp=?",
@@ -468,7 +591,7 @@ export function decide(id: number, match: Row, auto = false) {
 function queueStructured() {
   for (const f of pending())
     if (f.status === "pending" && !f.problem && f.match?.remote)
-      if (parsePath(f.path).structured && !parsePath(f.path).several)
+      if (shelved(f.path) && !parsePath(f.path).several)
         decide(f.id, f.match, !!f.auto);
 }
 /** A title chosen by a person, or taken with one tap. */
@@ -568,6 +691,7 @@ class Broken extends Problem {}
 async function importFile(f: Row) {
   need(!ignored(f.path), "This folder is ignored.");
   const name = parsePath(f.path);
+  const stays = shelved(f.path);
   let move = one("SELECT * FROM moves WHERE file=? AND done IS NULL", f.id);
   const arrived =
     !!move &&
@@ -578,21 +702,21 @@ async function importFile(f: Row) {
     if (f.auto && (stamp(abs) !== f.stamp || !calm(abs) || unfinished(abs)))
       throw new Unready("Waiting for it to finish.");
     need(stamp(safe(f.path)) === f.stamp, "The file changed.");
-    need((await hash(safe(f.path))) === f.hash, "The file changed.");
+    // A file that stays where it is needs no second read.
+    if (!stays)
+      need((await hash(safe(f.path))) === f.hash, "The file changed.");
     if (move) run("DELETE FROM moves WHERE id=?", move.id);
     move = undefined;
   }
-  for (const other of all(
-    "SELECT path FROM locations WHERE hash=? AND path NOT IN (?,?)",
-    f.hash,
-    f.path,
-    move?.dest || f.path,
-  ))
-    need(!existsSync(safe(other.path)), "Already in your library.");
+  // A copy of what is already kept stays where it is.
+  if (!move && copied(f)) {
+    run("UPDATE files SET status='copy' WHERE id=?", f.id);
+    return;
+  }
   const match = JSON.parse(f.match);
   const mode = move?.mode || get("mode") || "move";
   let dest: string = move?.dest ?? f.path;
-  if (!move && !name.structured) {
+  if (!move && !stays) {
     const facts = one("SELECT facts FROM assets WHERE hash=?", f.hash)!.facts;
     dest = destination({ path: f.path, match, facts: JSON.parse(facts) });
     if (dest !== f.path && existsSync(safe(dest))) {
@@ -624,6 +748,22 @@ async function importFile(f: Row) {
     mode === "copy" && dest !== f.path ? f.path : null,
     f.path,
     dest !== f.path,
+  );
+  run(
+    "UPDATE locations SET version=?,evidence=?,decider=?,doubt=NULL,suggestion=NULL WHERE path=?",
+    fingerprint.version,
+    JSON.stringify({
+      path: f.path,
+      title: name.title,
+      year: name.year,
+      season: name.season,
+      episode: name.episode,
+      minutes: minutes(f.hash),
+      runtime: match.runtime,
+      score: match.score,
+    }),
+    f.auto ? "matcher" : "person",
+    dest,
   );
   if (mode === "move" && dest !== f.path) release(f.path, dest, f.stamp);
   run("DELETE FROM asks WHERE path=?", f.path);
@@ -689,10 +829,178 @@ function shorter(title: string) {
   const words = title.split(" ");
   return words.length > 2 ? words.slice(0, -1).join(" ") : "";
 }
+async function titles(title: string, tv: boolean, year: string) {
+  const found = await search(title, tv, year);
+  const short = !found.length && shorter(title);
+  return short ? search(short, tv, year) : found;
+}
+const near = (m: Row, title: string, year: string) =>
+  (closeTitle(m.title, title) ||
+    (!!m.original && closeTitle(m.original, title))) &&
+  (!year || !m.year || Math.abs(Number(m.year) - Number(year)) <= 1);
+/** Far more popular than the next one: the last thing to go by. */
+const dwarfs = (a: Row, b: Row) =>
+  a.popularity > 0 && a.popularity >= 3 * b.popularity;
+const fits = (minutes: number, runtime: number) =>
+  runtime > 0 && Math.abs(minutes - runtime) <= runtime * 0.15;
+const minutes = (hash: string) =>
+  JSON.parse(one("SELECT facts FROM assets WHERE hash=?", hash)?.facts || "{}")
+    .duration / 60;
+type Verdict = { found: Row[]; best?: Row };
 /**
- * Saves the likely titles for a pending file, and takes the first one when
- * there is no doubt: an id in the name, the same title and year, or without a
- * year the only title of that name. An episode also needs one clear number.
+ * What may move a file by itself: the one title of exactly this name, and of
+ * exactly this year if the name has one.
+ */
+function only(found: Row[], title: string, year: string) {
+  const same = found.filter(
+    (m) =>
+      [m.title, m.original].some(
+        (t) => t && normalize(t) === normalize(title),
+      ) &&
+      (!year || m.year === year),
+  );
+  return same.length === 1 ? same[0] : undefined;
+}
+/** Which film a file is, by title, year and length. */
+async function film(
+  name: Name,
+  length: number,
+  stays: boolean,
+): Promise<Verdict> {
+  if (name.id) {
+    const best = await byId(name.id, false);
+    if (best) {
+      const { runtime } = await lookup("/movie/" + best.remote);
+      return {
+        found: [best],
+        best: stays || fits(length, runtime) ? best : undefined,
+      };
+    }
+  }
+  if (!name.title) return { found: [] };
+  const found = await titles(name.title, false, name.year);
+  const close = found.filter((m) => near(m, name.title, name.year));
+  const scored: Row[] = [];
+  // Only the few best are worth a look at their length.
+  for (const m of close.slice(0, 3)) {
+    const { runtime } = await lookup("/movie/" + m.remote);
+    const year = name.year && m.year ? (m.year === name.year ? 3 : 1.5) : 0;
+    scored.push({
+      ...m,
+      runtime,
+      score: year + (fits(length, runtime) ? 2 : runtime > 0 ? -2 : 0),
+    });
+  }
+  scored.sort((a, b) => b.score - a.score || b.popularity - a.popularity);
+  const [best, next] = scored;
+  const ahead =
+    best &&
+    (!next ||
+      best.score - next.score >= 1 ||
+      (best.score === next.score && dwarfs(best, next)));
+  const all = [...scored, ...found.filter((m) => !close.includes(m))];
+  // Nothing moves in a library folder, so close evidence will do there.
+  if (stays) return { found: all, best: ahead ? best : undefined };
+  const exact = only(found, name.title, name.year);
+  const sure =
+    exact &&
+    fits(length, (await lookup("/movie/" + exact.remote)).runtime) &&
+    exact;
+  return { found: all, best: sure || undefined };
+}
+/** Which show a folder of episodes is, settled from all of them together. */
+async function show(
+  name: Name,
+  key: string,
+  stays: boolean,
+  trust = true,
+): Promise<Verdict> {
+  if (name.id) {
+    const best = await byId(name.id, true);
+    if (best) return { found: [best], best };
+  }
+  if (!name.title) return { found: [] };
+  const mates = all(
+    "SELECT path,match FROM files UNION ALL SELECT json_extract(l.evidence,'$.path'),t.metadata FROM locations l JOIN titles t ON t.id=l.title WHERE l.evidence IS NOT NULL",
+  )
+    .map((f): Row => ({ ...f, name: parsePath(f.path) }))
+    .filter((f) => f.name.season !== null && showKey(f.path, f.name) === key);
+  const year =
+    name.year ||
+    mates
+      .map((f) => /\(((?:19|20)\d\d)\)[^/]*$/.exec(f.path)?.[1])
+      .find(Boolean) ||
+    "";
+  const found = await titles(name.title, true, year);
+  let close = found.filter((m) => near(m, name.title, year));
+  const earlier = mates.map((f) => JSON.parse(f.match)?.remote);
+  const settled = trust && close.find((m) => earlier.includes(m.remote));
+  if (settled && stays) return { found: close, best: settled };
+  if (close.length > 1) {
+    // Only a show that has all these episodes can be the one.
+    const able: Row[] = [];
+    for (const m of close.slice(0, 3)) {
+      const { seasons } = await lookup("/tv/" + m.remote);
+      if (
+        !seasons ||
+        mates.every((f) =>
+          seasons.some(
+            (s: Row) =>
+              s.season_number === f.name.season &&
+              s.episode_count >= f.name.episode,
+          ),
+        )
+      )
+        able.push(m);
+    }
+    if (able.length) close = able;
+  }
+  close.sort(
+    (a, b) =>
+      Number(b.year === year) - Number(a.year === year) ||
+      b.popularity - a.popularity,
+  );
+  const [best, next] = close;
+  const sure =
+    best &&
+    (!next ||
+      (!!year && best.year === year && next.year !== year) ||
+      dwarfs(best, next));
+  return {
+    found: [...close, ...found.filter((m) => !close.includes(m))],
+    best: stays ? (sure ? best : undefined) : only(found, name.title, year),
+  };
+}
+/**
+ * A disc folder holds several numbered streams. The one as long as the film is
+ * the film, and the rest are extras.
+ */
+function feature(f: Row, runtime: number) {
+  const folder = dirname(f.path);
+  const streams = all(
+    "SELECT id,path,hash FROM files WHERE status='pending' AND hash!=''",
+  )
+    .filter((s) => dirname(s.path) === folder && discFile(s.path))
+    .map((s): Row => ({ ...s, length: minutes(s.hash) }));
+  if (streams.length < 2) return Number(f.id);
+  const [first, second] = streams.sort((a, b) =>
+    runtime > 0
+      ? Math.abs(a.length - runtime) - Math.abs(b.length - runtime)
+      : b.length - a.length,
+  );
+  if (
+    runtime > 0
+      ? !fits(first.length, runtime)
+      : first.length < 1.5 * second.length
+  )
+    return;
+  for (const s of streams.slice(1))
+    run("UPDATE files SET status='extra',looked=1 WHERE id=?", s.id);
+  return Number(first.id);
+}
+/**
+ * Saves the likely titles for a pending file, and takes the best one when the
+ * evidence is clear. An episode also needs one clear number.
  */
 async function identify(id: number, path: string) {
   const name = parsePath(path);
@@ -700,60 +1008,175 @@ async function identify(id: number, path: string) {
     run("UPDATE files SET looked=1 WHERE id=?", id);
     return;
   }
+  const file = one("SELECT id,path,hash FROM files WHERE id=?", id)!;
+  const length = minutes(file.hash);
   const tv = name.season !== null;
+  const disc = !tv && discFile(path);
+  const stays = shelved(path);
+  // Choose among a disc's streams only once all of them are in.
+  if (
+    disc &&
+    all("SELECT path FROM files WHERE status='arriving'").some(
+      (s) => dirname(s.path) === dirname(path) && discFile(s.path),
+    )
+  )
+    return;
+  // Which stream of a disc is the film is decided below, by its length.
+  const verdict = tv
+    ? await show(name, showKey(path, name), stays)
+    : await film(name, length, stays);
   const episode = tv ? { season: name.season, episode: name.episode } : {};
-  const known = name.id && (await byId(name.id, tv));
-  let found: Row[] = known ? [known] : [];
-  if (!known && name.title) {
-    found = await search(name.title, tv, name.year);
-    const short = !found.length && shorter(name.title);
-    // Only a suggestion: it cannot equal the whole title below.
-    if (short) found = await search(short, tv, name.year);
-  }
-  found = found.map((m) => ({ ...m, ...episode }));
   // A match or name chosen meanwhile stays.
   const open = "WHERE id=? AND status='pending' AND match='null'";
-  run("UPDATE files SET candidates=? " + open, JSON.stringify(found), id);
-  const same = known
-    ? found
-    : found.filter(
-        (m) =>
-          normalize(m.title) === normalize(name.title) &&
-          (!name.year || m.year === name.year),
-      );
-  if (same.length === 1 && !name.several)
+  run(
+    "UPDATE files SET candidates=? " + open,
+    JSON.stringify(
+      verdict.found.slice(0, 8).map((m) => ({ ...m, ...episode })),
+    ),
+    id,
+  );
+  if (verdict.best && !name.several)
     try {
-      const match = await details(same[0]);
-      const file = one(
-        "SELECT facts FROM files JOIN assets USING(hash) WHERE id=?",
-        id,
-      );
-      const minutes = JSON.parse(file?.facts || "{}").duration / 60;
-      // Files move without review, so outside a library the length must be
-      // known and about right.
-      const doubt =
-        !name.structured &&
-        !(
-          match.runtime > 0 &&
-          Math.abs(minutes - match.runtime) <= match.runtime * 0.15
-        );
-      if (
-        !doubt &&
-        one(
-          "SELECT id FROM files WHERE id=? AND status='pending' AND match='null'",
-          id,
-        )
-      )
-        decide(id, match, true);
+      const match = await details({ ...verdict.best, ...episode });
+      match.score = verdict.best.score;
+      const chosen = disc ? feature(file, match.runtime) : id;
+      const doubt = tv && !stays && !fits(length, match.runtime);
+      if (!doubt && chosen && one("SELECT id FROM files " + open, chosen))
+        decide(chosen, match, true);
     } catch (e) {
       if (!(e instanceof Missing)) throw e;
     }
   run("UPDATE files SET looked=1 WHERE id=?", id);
 }
+/** Why a match no longer holds, with what fits instead, or nothing. */
+async function doubts(file: Row) {
+  const m = JSON.parse(file.metadata);
+  const path = JSON.parse(file.evidence || "{}").path || file.path;
+  const name = parsePath(path),
+    length = minutes(file.hash);
+  const tv = name.season !== null;
+  const stays = shelved(path);
+  const verdict = tv
+    ? await show(name, showKey(path, name), stays, false)
+    : await film(name, length, stays);
+  const suggestion = verdict.best || verdict.found[0];
+  const doubt = (reason: string) => ({ reason, suggestion });
+  if (!verdict.best)
+    return doubt(
+      verdict.found.some(
+        (f) => f.remote === m.remote && near(f, name.title, name.year),
+      )
+        ? "Another title or length fits as well."
+        : "The name no longer fits.",
+    );
+  if (verdict.best.remote !== m.remote)
+    return doubt("Another title fits better.");
+  if (!tv) return;
+  const season = await lookup("/tv/" + m.remote + "/season/" + name.season);
+  const episode = season.episodes?.find(
+    (e: Row) => e.episode_number === name.episode,
+  );
+  if (!episode) return doubt("TMDB has no such episode.");
+  if (!stays && !fits(length, episode.runtime))
+    return doubt("The length doesn't fit.");
+}
+/**
+ * Checks a few library files whose fingerprint is older, from what is stored.
+ * It changes no file and no title: a match in doubt becomes a question. Titles
+ * that a person chose or edited are left alone.
+ */
+async function recheck() {
+  const older =
+    "SELECT l.rowid id,l.path,l.hash,l.decider,l.evidence,t.metadata,t.edits FROM locations l JOIN titles t ON t.id=l.title WHERE l.version<?";
+  let failures = 0,
+    failed = false;
+  for (const file of all(
+    older + " ORDER BY l.rowid LIMIT ?",
+    fingerprint.version,
+    fingerprint.batch,
+  )) {
+    let found: { reason: string; suggestion?: Row } | undefined;
+    if (
+      file.decider === "matcher" &&
+      file.edits === "{}" &&
+      JSON.parse(file.metadata).remote
+    )
+      try {
+        found = await savedFirst.run(true, () => doubts(file));
+        failures = 0;
+      } catch (e) {
+        if (e instanceof Missing) found = { reason: "TMDB no longer has it." };
+        else if (e instanceof Unauthorized || ++failures === 3) throw e;
+        else {
+          failed = true; // Its version stays, for the next attempt.
+          continue;
+        }
+      }
+    run(
+      "UPDATE locations SET version=?,doubt=?,suggestion=? WHERE rowid=?",
+      fingerprint.version,
+      found?.reason ?? null,
+      found?.suggestion ? JSON.stringify(found.suggestion) : null,
+      file.id,
+    );
+  }
+  need(!failed, "Some files could not be checked.");
+  if (one(older, fingerprint.version)) addRecheck();
+}
+const addRecheck = () =>
+  run(
+    "INSERT INTO jobs(folder,status,updated,kind) VALUES('','queued',?,'recheck')",
+    Date.now(),
+  );
+/** Queues a recheck if one is needed. A failed one waits an hour. */
+function queueRecheck() {
+  if (refused()) return;
+  if (!one("SELECT path FROM locations WHERE version<?", fingerprint.version))
+    return;
+  const last = one(
+    "SELECT status,updated FROM jobs WHERE kind='recheck' ORDER BY id DESC LIMIT 1",
+  );
+  if (
+    !last ||
+    last.status === "done" ||
+    (last.status === "failed" && Date.now() - last.updated > 3600000)
+  )
+    addRecheck();
+}
+/** A person says the title is right. */
+export function keepMatch(title: number) {
+  run(
+    "UPDATE locations SET decider='person',doubt=NULL,suggestion=NULL WHERE title=?",
+    title,
+  );
+}
+/** Library files whose match a recheck could not confirm. */
+export function unsure() {
+  return all(
+    "SELECT t.id,l.path,l.doubt,l.suggestion,l.evidence,t.metadata FROM locations l JOIN titles t ON t.id=l.title WHERE l.doubt IS NOT NULL GROUP BY t.id ORDER BY l.path",
+  ).map((f) => {
+    const path = JSON.parse(f.evidence || "{}").path || f.path;
+    const guess = parsePath(path);
+    return {
+      id: f.id,
+      path: f.path,
+      problem: f.doubt,
+      current: JSON.parse(f.metadata),
+      suggestion: JSON.parse(f.suggestion || "null"),
+      guess,
+      show: guess.season === null ? undefined : showKey(path, guess),
+    };
+  });
+}
 async function matchPending() {
   let failures = 0,
     failed = false;
-  for (const f of all(unlooked + " ORDER BY path")) {
+  hideCopies();
+  // Library folders first, so that copies elsewhere are seen for what they are.
+  const sorted = (f: Row) => Number(parsePath(f.path).structured);
+  for (const f of all(unlooked + " ORDER BY path").sort(
+    (a, b) => sorted(b) - sorted(a),
+  )) {
     // Skipped, ignored or matched by hand while the job was running.
     if (!one(unlooked + " AND id=?", f.id)) continue;
     try {
@@ -766,10 +1189,23 @@ async function matchPending() {
   }
   need(!failed, "Matching failed.");
 }
-/** Queues a lookup for the pending files that have not had one. */
-export function enqueueMatch() {
+/** What is kept, across restarts, about lookups that failed. */
+const failedBefore = (): { tries?: number; at?: number; refused?: string } =>
+  JSON.parse(get("retry") || "{}");
+/** TMDB turned this key down. Nothing is tried again until it changes. */
+const refused = () => !!get("key") && failedBefore().refused === get("key");
+function backOff(error: unknown) {
+  if (error instanceof Unauthorized)
+    return set("retry", JSON.stringify({ refused: get("key") }));
+  const tries = (failedBefore().tries || 0) + 1;
+  // One minute, doubling up to six hours.
+  const wait = Math.min(6 * 3600000, 60000 * 2 ** (tries - 1));
+  set("retry", JSON.stringify({ tries, at: Date.now() + wait }));
+}
+function addMatch() {
   if (
     get("key") &&
+    !refused() &&
     one(unlooked) &&
     !one("SELECT id FROM jobs WHERE kind='match' AND status='queued'")
   )
@@ -777,11 +1213,32 @@ export function enqueueMatch() {
       "INSERT INTO jobs(folder,status,updated,kind) VALUES('','queued',?,'match')",
       Date.now(),
     );
+}
+/** Queues a lookup for the pending files that have not had one. */
+export function enqueueMatch() {
+  addMatch();
   wake();
+}
+let retrying: NodeJS.Timeout | undefined;
+/** Tries failed lookups again once their wait is over, or the key changed. */
+function retryMatch() {
+  const before = failedBefore();
+  if (!(before.at || before.refused) || refused()) return;
+  if (before.at && before.at > Date.now()) {
+    retrying ??= setTimeout(() => {
+      retrying = undefined;
+      wake();
+    }, before.at - Date.now()).unref();
+  } else if (
+    !one("SELECT id FROM jobs WHERE kind='match' AND status='running'")
+  )
+    addMatch();
 }
 let running = false;
 export function wake() {
-  tidy();
+  upgrade();
+  retryMatch();
+  queueRecheck();
   admitWaiting();
   runImports();
   if (running) return;
@@ -800,14 +1257,19 @@ export function wake() {
           10000,
         );
         try {
-          if (job.kind === "match") await matchPending();
+          if (job.kind === "recheck") await recheck();
+          else if (job.kind === "match") await matchPending();
           else {
             await scan(job.folder, job.id);
+            hideCopies();
             queueStructured();
             enqueueMatch();
           }
+          if (job.kind === "match") set("retry", "");
           run("UPDATE jobs SET status='done' WHERE id=?", job.id);
-        } catch {
+        } catch (e) {
+          if (job.kind === "match") backOff(e);
+          else if (e instanceof Unauthorized) backOff(e);
           run("UPDATE jobs SET status='failed' WHERE id=?", job.id);
         } finally {
           clearInterval(timer);
@@ -1137,6 +1599,7 @@ export async function fixMatch(title: number, choice: Row) {
       JSON.stringify(match),
       title,
     );
+  keepMatch(other?.id ?? title);
   let kept = 0;
   for (const f of renames) {
     if (f.path === f.dest) continue;

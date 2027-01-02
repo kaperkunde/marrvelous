@@ -45,7 +45,6 @@ export async function POST(req: Request) {
         } catch {
           set("library", "Media"); // The mount can be added later.
         }
-        set("tidied", "1");
         return Response.json(true);
       } finally {
         run("DELETE FROM settings WHERE k='creating'");

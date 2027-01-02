@@ -20,8 +20,8 @@ async function scanned() {
 }
 const titles: Record<string, [string, string][]> = {
   // Only found with "&", as TMDB writes it.
-  "dungeons & dragons honor among thieves": [
-    ["Dungeons & Dragons: Honor Among Thieves", "2023"],
+  "wallace & gromit the curse of the were rabbit": [
+    ["Wallace & Gromit: The Curse of the Were-Rabbit", "2023"],
   ],
   alien: [
     ["Alien", "1979"],
@@ -34,19 +34,19 @@ const titles: Record<string, [string, string][]> = {
   show: [["Show", "2022"]],
   wedding: [["Wedding", "2018"]],
   // The whole title finds nothing, a shorter one only part of it.
-  "chaos walking": [["Chaos", "2021"]],
+  "pacific rim": [["Pacific", "2021"]],
 };
 
 test("certain, unsure, unknown and failed lookups", async () => {
   const names = [
-    "Dungeons.and.Dragons.Honor.Among.Thieves",
+    "Wallace.and.Gromit.The.Curse.of.the.Were.Rabbit",
     "Alien",
     "Solaris.2002",
     "Show.S01E02",
     "Show.S01E03E04",
     "Nothing.2020",
     "Broken.2020",
-    "Chaos.Walking.Extra.2021",
+    "Pacific.Rim.Extra.2021",
     // A clip of ten minutes that shares its name with a film of two hours.
     "Wedding",
     "Private/Alien",
@@ -104,7 +104,7 @@ test("certain, unsure, unknown and failed lookups", async () => {
     for (const name of [
       "Alien",
       "Show.S01E03E04",
-      "Chaos.Walking.Extra.2021",
+      "Pacific.Rim.Extra.2021",
       "Wedding",
     ]) {
       assert.equal(file(name).match, null, name);
