@@ -12,22 +12,22 @@ type Row = [
   structured?: boolean,
 ];
 const names: Row[] = [
-  ["Chaos.Walking.2021.1080p.BluRay.x264-GRP.mkv", "Chaos Walking", "2021"],
-  ["Chaos_Walking_2021_2160p.mkv", "Chaos Walking", "2021"],
-  ["Chaos.Walking.1080p.WEBRip.x265-GRP.mkv", "Chaos Walking", ""],
-  ["[GRP] Chaos Walking [1080p].mkv", "Chaos Walking", ""],
-  ["Chaos Walking (2021)/movie.mkv", "Chaos Walking", "2021"],
-  ["Chaos Walking (2021)/cw-1080p-grp.mkv", "Chaos Walking", "2021"],
-  ["Downloads/Chaos.Walking.mkv", "Chaos Walking", ""],
+  ["Pacific.Rim.2013.1080p.BluRay.x264-GRP.mkv", "Pacific Rim", "2013"],
+  ["Pacific_Rim_2013_2160p.mkv", "Pacific Rim", "2013"],
+  ["Pacific.Rim.1080p.WEBRip.x265-GRP.mkv", "Pacific Rim", ""],
+  ["[GRP] Pacific Rim [1080p].mkv", "Pacific Rim", ""],
+  ["Pacific Rim (2013)/movie.mkv", "Pacific Rim", "2013"],
+  ["Pacific Rim (2013)/pr-1080p-grp.mkv", "Pacific Rim", "2013"],
+  ["Downloads/Pacific.Rim.mkv", "Pacific Rim", ""],
   [
-    "Dungeons & Dragons: Honor Among Thieves.mkv",
-    "Dungeons & Dragons: Honor Among Thieves",
+    "Wallace & Gromit: The Curse of the Were-Rabbit.mkv",
+    "Wallace & Gromit: The Curse of the Were-Rabbit",
     "",
   ],
   [
-    "Dungeons.and.Dragons.Honor.Among.Thieves.2023.REPACK.mkv",
-    "Dungeons and Dragons Honor Among Thieves",
-    "2023",
+    "Wallace.and.Gromit.The.Curse.of.the.Were.Rabbit.2005.REPACK.mkv",
+    "Wallace and Gromit The Curse of the Were Rabbit",
+    "2005",
   ],
   ["2012.2009.1080p.mkv", "2012", "2009"],
   ["1917.2019.mkv", "1917", "2019"],
@@ -37,33 +37,33 @@ const names: Row[] = [
   ["Show Name/Season 1/Show Name - 1x02.mkv", "Show Name", "", 1, 2],
   ["Show Name (2019)/Season 2/S02E03.mkv", "Show Name", "2019", 2, 3],
   [
-    "Media/TV/Supernatural (2005)/Season 01/Supernatural (2005) - S01E02 - Wendigo [WEBDL-1080p].mkv",
-    "Supernatural",
-    "2005",
+    "Media/TV/Battlestar Galactica (2004)/Season 01/Battlestar Galactica (2004) - S01E02 - Water [WEBDL-1080p].mkv",
+    "Battlestar Galactica",
+    "2004",
     1,
     2,
     true,
   ],
   [
-    "tv shows/Supernatural (2005)/Specials/Supernatural - S00E01.mkv",
-    "Supernatural",
-    "2005",
+    "tv shows/Battlestar Galactica (2004)/Specials/Battlestar Galactica - S00E01.mkv",
+    "Battlestar Galactica",
+    "2004",
     0,
     1,
     true,
   ],
   [
-    "Films/Chaos Walking (2021)/Chaos Walking (2021) [Bluray-1080p].mkv",
-    "Chaos Walking",
-    "2021",
+    "Films/Pacific Rim (2013)/Pacific Rim (2013) [Bluray-1080p].mkv",
+    "Pacific Rim",
+    "2013",
     undefined,
     undefined,
     true,
   ],
   [
-    "Movies/Chaos Walking (2021)/Chaos Walking (2021)-trailer.mkv",
-    "Chaos Walking",
-    "2021",
+    "Movies/Pacific Rim (2013)/Pacific Rim (2013)-trailer.mkv",
+    "Pacific Rim",
+    "2013",
   ],
 ];
 
@@ -97,11 +97,11 @@ test("names and folders give the whole title", () => {
 test("part of a title never ranks above the whole one", () => {
   const found = rank(
     [
-      { title: "Chaos", year: "2021" },
-      { title: "Chaos Walking", year: "2019" },
+      { title: "Pacific", year: "2013" },
+      { title: "Pacific Rim", year: "2019" },
     ],
-    "Chaos Walking",
-    "2021",
+    "Pacific Rim",
+    "2013",
   );
-  assert.equal(found[0].title, "Chaos Walking");
+  assert.equal(found[0].title, "Pacific Rim");
 });

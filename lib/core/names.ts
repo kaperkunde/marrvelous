@@ -18,6 +18,15 @@ export const folderTypes = {
   tv: /^(tv|tv[ _-]?shows|shows|series)$/i,
   movie: /^(movies|films)$/i,
 };
+/**
+ * Already inside a Movies or TV folder. Importing never moves or renames such a
+ * file, however it is named.
+ */
+export const shelved = (path: string) =>
+  path
+    .split("/")
+    .slice(0, -1)
+    .some((f) => folderTypes.tv.test(f) || folderTypes.movie.test(f));
 /** The number of a "Season 01" or "Specials" folder. */
 export function seasonFolder(name: string) {
   const m = /^(?:season[ ._-]?(\d{1,3})|s(\d{1,2})|specials)$/i.exec(name);
@@ -35,6 +44,9 @@ export function normalize(title: string) {
 }
 const ids = /[[{](tmdb|tvdb|imdb)(?:id)?[-= ](tt\d+|\d+)[\]}]/gi;
 const generic = /^(movie|video|film|main|feature|title|disc ?\d*|vts.*|\d)$/i;
+/** A Blu-ray stream, like 00002.m2ts. Only a library folder is taken as a disc. */
+export const discFile = (path: string) =>
+  shelved(path) && /(^|\/)\d{5}\.[^./]+$/.test(path);
 const marker =
   /(?<![a-z0-9])(?:s(\d{1,2})[ ._-]?e(\d{1,3})|(\d{1,2})x(\d{2,3})(?!\d))/i;
 // "E01E02", "E01-E02", "E01-02", "E01 to E03", "1x02-03".
@@ -56,7 +68,17 @@ function titled(name: string) {
     ? { title: title + " " + year, year: "" }
     : { title, year };
 }
+// A path always reads the same, and one show's episodes are compared often.
+const read = new Map<string, Name>();
 export function parsePath(path: string): Name {
+  let name = read.get(path);
+  if (!name) {
+    if (read.size > 50000) read.clear();
+    read.set(path, (name = parse(path)));
+  }
+  return { ...name };
+}
+function parse(path: string): Name {
   const folders = path.split("/");
   const stem = folders.pop()!.replace(/\.[^.]+$/, "");
   const type = folders.findLastIndex(
@@ -86,6 +108,8 @@ export function parsePath(path: string): Name {
     // A TV folder holds episodes. Anything else in it is an extra.
     (tv && !found);
   const base = { season, episode, several: several.test(stem), extra };
+  const plain =
+    generic.test(stem) || (type >= 0 && !tv && /^\d{5}$/.test(stem));
 
   if (found) {
     const own = titled(stem.slice(0, found.index));
@@ -94,6 +118,22 @@ export function parsePath(path: string): Name {
       const show = titled(inside[0]),
         known = id(inside[0], stem);
       if (show.title) return { ...base, ...show, id: known, structured: true };
+    }
+    // In a TV folder the show's own folder says more than anything below it.
+    if (
+      tv &&
+      inside.length >= 2 &&
+      seasonFolder(inside[0]) === null &&
+      !marker.test(inside[0])
+    ) {
+      const show = titled(inside[0]);
+      if (show.title)
+        return {
+          ...base,
+          ...show,
+          id: id(inside[0], stem),
+          structured: false,
+        };
     }
     const above = folders.findLast(
       (f) => seasonFolder(f) === null && !folderTypes.tv.test(f),
@@ -119,15 +159,21 @@ export function parsePath(path: string): Name {
     normalize(own.title)
       .split(" ")
       .some((w) => words.has(w));
+  // A library folder "Title (Year)" also covers a shorter file name in it.
+  const shorter =
+    type >= 0 &&
+    !tv &&
+    !!folder?.year &&
+    (!own.year || own.year === folder.year) &&
+    normalize(own.title)
+      .split(" ")
+      .every((w) => words.has(w));
   const named =
-    folder?.title &&
-    (generic.test(stem) || (folder.year && !own.year && related))
+    folder?.title && (plain || shorter || (folder.year && !own.year && related))
       ? folder
       : own;
   // A folder's id is for the film in it, not for whatever else lies there.
-  const main =
-    generic.test(stem) ||
-    normalize(own.title) === normalize(folder?.title || "");
+  const main = plain || normalize(own.title) === normalize(folder?.title || "");
   const known = extra ? undefined : id(stem, main ? parent : undefined);
   // Movies/Title (Year)/file, leaving out samples, trailers and other extras.
   const structured =
@@ -144,4 +190,48 @@ export function parsePath(path: string): Name {
     id: known,
     structured,
   };
+}
+
+/** One show's episodes: by folder in a library, otherwise by title and year. */
+export function showKey(path: string, name = parsePath(path)) {
+  const folder = name.structured
+    ? path.split("/").slice(0, -2).join("/")
+    : name.year;
+  return folder + "|" + normalize(name.title);
+}
+const bare = (title: string) => normalize(title).replace(/^(the|an?) /, "");
+// The words that tell one part of a series from another.
+const counts = (title: string) =>
+  (
+    title.match(
+      /\b(\d+(st|nd|rd|th)?|[ivx]+|one|two|three|four|five|six|seven|eight|nine|ten|first|second|third|fourth|fifth)\b/g,
+    ) || []
+  ).join();
+function distance(a: string, b: string) {
+  let row = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const next = [i];
+    for (let j = 1; j <= b.length; j++)
+      next[j] = Math.min(
+        next[j - 1] + 1,
+        row[j] + 1,
+        row[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1),
+      );
+    row = next;
+  }
+  return row[b.length];
+}
+/**
+ * The same title, give or take an article or a letter. Part of a title is not
+ * close, and neither is another number in a series.
+ */
+export function closeTitle(a: string, b: string) {
+  const x = bare(a),
+    y = bare(b);
+  if (x === y) return true;
+  return (
+    x.length >= 10 &&
+    counts(x) === counts(y) &&
+    distance(x, y) <= Math.floor(x.length * 0.08)
+  );
 }

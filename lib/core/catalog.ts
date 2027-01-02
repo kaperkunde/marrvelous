@@ -3,6 +3,10 @@ import sharp from "sharp";
 import { normalize } from "./names";
 import { randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
+import { AsyncLocalStorage } from "node:async_hooks";
+
+/** Inside this, saved provider data is used however old it is. */
+export const savedFirst = new AsyncLocalStorage<boolean>();
 
 export class Unauthorized extends Problem {}
 export class Missing extends Problem {}
@@ -21,7 +25,7 @@ export async function upload(bytes: Buffer) {
 }
 export function lookup(path: string, force = false) {
   const saved = one("SELECT * FROM cache WHERE k=?", path);
-  if (!force && saved && saved.expires > Date.now())
+  if (!force && saved && (saved.expires > Date.now() || savedFirst.getStore()))
     return Promise.resolve(JSON.parse(saved.data));
   if (pending.has(path)) return pending.get(path)!;
   const job = queue
@@ -118,10 +122,13 @@ const result = (kind: string, m: Row): Row => ({
   remote: m.id,
   title: m.title || m.name,
   year: (m.release_date || m.first_air_date || "").slice(0, 4),
+  original: m.original_title || m.original_name,
+  popularity: m.popularity || 0,
 });
 export async function search(q: string, tv: boolean, year = "") {
   const kind = tv ? "tv" : "movie";
-  const query = q.trim().toLowerCase();
+  // Folder names write the ":" of a title as " - ".
+  const query = q.trim().toLowerCase().replace(/ - /g, " ");
   const find = (text: string) =>
     lookup("/search/" + kind + "?query=" + encodeURIComponent(text));
   let data = await find(query);

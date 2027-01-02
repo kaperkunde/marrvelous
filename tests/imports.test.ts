@@ -79,9 +79,9 @@ test("a different file with that name stays, and becomes a question", async () =
 test("an exact duplicate is left alone", async () => {
   copyFileSync(root + "/" + dest("One"), root + "/In/again.mp4");
   await scan("", 0);
-  const f = pending().find((x) => x.path === "In/again.mp4")!;
-  await name(f.id, "Elsewhere");
-  assert.equal(row(f.id)!.problem, "Already in your library.");
+  // Never moved, and not asked about either.
+  assert.ok(!pending().some((x) => x.path === "In/again.mp4"));
+  await settled(one);
   assert.ok(existsSync(root + "/In/again.mp4"));
   assert.ok(!existsSync(root + "/" + dest("Elsewhere")));
 });

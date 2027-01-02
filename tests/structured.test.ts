@@ -32,7 +32,7 @@ const files = () =>
   readdirSync(root, { recursive: true, encoding: "utf8" })
     .filter((p) => statSync(root + "/" + p).isFile())
     .sort();
-const show = "TV/Supernatural (2005)";
+const show = "TV/Battlestar Galactica (2005)";
 
 test("a sorted library is read in place, once per show and season", async () => {
   for (const [season, episode] of [
@@ -43,9 +43,9 @@ test("a sorted library is read in place, once per show and season", async () => 
     [2, 2],
   ])
     video(
-      `${show}/Season 0${season}/Supernatural (2005) - S0${season}E0${episode}.mp4`,
+      `${show}/Season 0${season}/Battlestar Galactica (2005) - S0${season}E0${episode}.mp4`,
     );
-  video("Films/Chaos Walking (2021)/Chaos Walking (2021).mp4");
+  video("Films/Pacific Rim (2021)/Pacific Rim (2021).mp4");
   video("Films/Tagged (2000) {tmdb-77}/Tagged (2000).mp4");
   // Two shows of that name and no year to tell them apart.
   video("Odd/Doubt.S01E01.mp4");
@@ -68,10 +68,10 @@ test("a sorted library is read in place, once per show and season", async () => 
       release_date: year + "-01-01",
     });
     const titles: Record<string, object[]> = {
-      supernatural: [named(1, "Supernatural", "2005")],
-      "chaos walking": [
-        named(2, "Chaos", "2021"),
-        named(3, "Chaos Walking", "2021"),
+      "battlestar galactica": [named(1, "Battlestar Galactica", "2005")],
+      "pacific rim": [
+        named(2, "Pacific", "2021"),
+        named(3, "Pacific Rim", "2021"),
       ],
       doubt: [named(4, "Doubt", "2001"), named(5, "Doubt", "2017")],
     };
@@ -87,9 +87,9 @@ test("a sorted library is read in place, once per show and season", async () => 
     const id = Number(path.split("/")[2]);
     const [name, year] = [
       ["", ""],
-      ["Supernatural", "2005"],
-      ["Chaos", "2021"],
-      ["Chaos Walking", "2021"],
+      ["Battlestar Galactica", "2005"],
+      ["Pacific", "2021"],
+      ["Pacific Rim", "2021"],
       ["Doubt", "2001"],
       ["Doubt", "2017"],
     ][id] || ["Tagged", "2000"];
@@ -100,17 +100,20 @@ test("a sorted library is read in place, once per show and season", async () => 
     assert.deepEqual(calls.sort(), [
       "/movie/3",
       "/movie/77",
-      "/search/movie chaos walking",
       "/search/movie holiday",
+      "/search/movie pacific rim",
+      "/search/tv battlestar galactica",
       "/search/tv doubt",
-      "/search/tv supernatural",
       "/tv/1",
       "/tv/1/season/1",
       "/tv/1/season/2",
+      // Two shows of one name are looked at for the seasons they have.
+      "/tv/4",
+      "/tv/5",
     ]);
     assert.deepEqual(files(), before, "nothing moved, renamed or copied");
-    assert.equal(library(1, "Supernatural").length, 5);
-    assert.equal(library(1, "Chaos Walking").length, 1);
+    assert.equal(library(1, "Battlestar Galactica").length, 5);
+    assert.equal(library(1, "Pacific Rim").length, 1);
     assert.equal(library(1, "Tagged").length, 1);
     assert.deepEqual(
       pending()
@@ -153,7 +156,7 @@ test("a sorted library is read in place, once per show and season", async () => 
       1,
     );
     const adopted = files().filter((p) => p.startsWith(show));
-    const first = library(1, "Supernatural").find(
+    const first = library(1, "Battlestar Galactica").find(
       (t) => t.season === 1 && t.episode === 1,
     )!;
     await action(admin, "fix_match", {
@@ -169,11 +172,11 @@ test("a sorted library is read in place, once per show and season", async () => 
     );
 
     // A later episode goes into the show's own folder.
-    video("New/Supernatural.S02E03.mp4", 600);
+    video("New/Battlestar Galactica.S02E03.mp4", 600);
     await scanned();
     assert.ok(
       files().some((p) =>
-        p.startsWith(show + "/Season 02/Supernatural (2005) - S02E03"),
+        p.startsWith(show + "/Season 02/Battlestar Galactica (2005) - S02E03"),
       ),
     );
   } finally {
